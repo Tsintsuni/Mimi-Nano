@@ -26,6 +26,7 @@ Sfx="*res://src/autoload/sfx.gd"
 InputMode="*res://src/autoload/input_mode.gd"
 Library="*res://src/autoload/library.gd"
 CoreOptions="*res://src/autoload/core_options.gd"
+Ui="*res://src/autoload/ui.gd"
 
 [audio]
 

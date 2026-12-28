@@ -37,6 +37,18 @@ func configure(panel_rect: Rect2) -> void:
 	panel.size = panel_rect.size
 
 
+## Responsive centered panel: width = clamp(Ui.size.x * fraction_w, min_w, max_w)
+## and height = Ui.size.y * fraction_h, always inside the safe content rect.
+func fit_to_ui(fraction_w: float = 0.72, fraction_h: float = 0.5, min_w: float = 280.0, max_w: float = 620.0) -> void:
+	var content_rect := Ui.content_rect(12.0)
+	var width := clampf(Ui.size.x * fraction_w, min_w, max_w)
+	width = minf(width, content_rect.size.x)
+	var height := minf(Ui.size.y * fraction_h, content_rect.size.y)
+	height = maxf(height, minf(170.0, content_rect.size.y))
+	var pos := content_rect.position + (content_rect.size - Vector2(width, height)) * 0.5
+	configure(Rect2(pos, Vector2(width, height)))
+
+
 func open(return_focus: Control = null) -> void:
 	_previous_focus = return_focus
 	if _previous_focus == null and is_inside_tree():

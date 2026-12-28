@@ -134,7 +134,7 @@ async function captureLocale(browser, server, tag, locale) {
 	// Settings -> Core options list (now cached) and panel
 	await press(page, ["v"]);
 	await waitForSnapshot(page, (s) => s.screen === "settings", 8000, "settings 2");
-	await press(page, [...Array(9).fill("ArrowDown"), "Enter"], 80);
+	await press(page, [...Array(8).fill("ArrowDown"), "Enter"], 80);
 	await sleep(500);
 	await shot("core_options_list");
 	await press(page, ["Enter"]);

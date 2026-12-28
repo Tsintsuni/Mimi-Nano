@@ -3,11 +3,13 @@ extends Button
 ## Focusable per-core option row: shows "LABEL: VALUE", cycles values with
 ## left/right, accept/tap advances forward. Emits value_changed only for user
 ## actions, so programmatic refreshes do not write config.
+## Wraps to a taller row when a long option label/value does not fit.
 
 signal value_changed(option_key: String, value: String)
 signal focused_option(definition: Dictionary)
 
 const NavRepeat = preload("res://src/ui/models/nav_repeat.gd")
+const TextFit = preload("res://src/ui/models/text_fit.gd")
 
 var option_key := ""
 var _definition: Dictionary = {}
@@ -23,9 +25,12 @@ func _ready() -> void:
 	text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	alignment = HORIZONTAL_ALIGNMENT_LEFT
+	add_theme_font_size_override("font_size", MimiThemeFactory.FONT_SIZE)
+	custom_minimum_size = Vector2(0, 52)
 	pressed.connect(_on_pressed)
 	focus_entered.connect(_on_focus_entered)
 	focus_exited.connect(func() -> void: _nav.reset())
+	resized.connect(_update_height)
 	_refresh_text()
 
 
@@ -96,9 +101,23 @@ func _refresh_text() -> void:
 		return
 	if _values.is_empty():
 		text = str(_definition.get("label", option_key))
+	else:
+		var selected: Dictionary = _values[_selected]
+		text = "%s: %s" % [str(_definition.get("label", option_key)), str(selected.get("label", selected.get("value", "")))]
+	_update_height()
+
+
+func _update_height() -> void:
+	if text.is_empty():
 		return
-	var selected: Dictionary = _values[_selected]
-	text = "%s: %s" % [str(_definition.get("label", option_key)), str(selected.get("label", selected.get("value", "")))]
+	var font_size := MimiThemeFactory.FONT_SIZE
+	var width := size.x
+	if width <= 60.0:
+		width = 360.0
+	var usable := maxf(80.0, width - 24.0)
+	var lines := maxi(1, TextFit.line_count(text, usable, font_size))
+	var height := maxf(52.0, float(lines) * float(font_size) + 22.0)
+	custom_minimum_size = Vector2(custom_minimum_size.x, height)
 
 
 ## Public read-only UI snapshot for tests (avoids private-field access).

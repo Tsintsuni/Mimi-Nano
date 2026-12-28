@@ -9,19 +9,10 @@ import path from "node:path";
 import zlib from "node:zlib";
 import {
 	projectRoot, startServer, launchBrowser, newContext, attachLogs, waitForApp,
-	snapshot, waitForSnapshot, sleep, Checks
+	snapshot, waitForSnapshot, sleep, Checks, clickUiRect
 } from "./lib.mjs";
 
 const PORT = Number(process.env.MIMI_E2E_PORT || 8073);
-
-// 1280x720 with pixel (integer) scaling -> canvas scale 2, offset (160, 90).
-const CANVAS_SCALE = 2;
-const CANVAS_OFFSET_X = 160;
-const CANVAS_OFFSET_Y = 90;
-
-function canvasPoint(x, y) {
-	return [CANVAS_OFFSET_X + x * CANVAS_SCALE, CANVAS_OFFSET_Y + y * CANVAS_SCALE];
-}
 
 // --- minimal STORE zip writer (method 0, no extras, CRC32) ------------------
 const CRC_TABLE = (() => {
@@ -81,20 +72,13 @@ function makeZip(entries) {
 	return Buffer.concat([...localParts, centralBuf, eocd]);
 }
 
-async function clickCanvas(page, x, y) {
-	const [px, py] = canvasPoint(x, y);
-	// Hold briefly: Godot buttons need the press and release in distinct frames.
-	await page.mouse.move(px, py);
-	await sleep(60);
-	await page.mouse.down();
-	await sleep(90);
-	await page.mouse.up();
-}
-
 async function pressAddGamesByTouch(page, files) {
+	const st = await snapshot(page);
+	const rect = st.ui && st.ui.add_button_rect;
+	if (!rect || !(rect.w > 0)) throw new Error("ADD GAMES button rect missing: " + JSON.stringify(st.ui));
 	const [chooser] = await Promise.all([
 		page.waitForEvent("filechooser", { timeout: 8000 }),
-		clickCanvas(page, 418, 230)
+		clickUiRect(page, rect)
 	]);
 	await chooser.setFiles(files);
 }
@@ -102,9 +86,16 @@ async function pressAddGamesByTouch(page, files) {
 async function openEmptyAddGames(page, files) {
 	const [chooser] = await Promise.all([
 		page.waitForEvent("filechooser", { timeout: 8000 }),
-		clickCanvas(page, 240, 180)
+		pressAddGamesByTouchWithoutFiles(page)
 	]);
 	await chooser.setFiles(files);
+}
+
+async function pressAddGamesByTouchWithoutFiles(page) {
+	const st = await snapshot(page);
+	const rect = st.ui && st.ui.add_button_rect;
+	if (!rect || !(rect.w > 0)) throw new Error("empty ADD GAMES button rect missing: " + JSON.stringify(st.ui));
+	await clickUiRect(page, rect);
 }
 
 async function launchFirstGame(page) {
@@ -171,7 +162,7 @@ async function main() {
 
 		// 1. Empty-state ADD GAMES button opens the real file picker.
 		await openEmptyAddGames(page, [gbPath]);
-		snap = await waitForSnapshot(page, (s) => s.library_count === 1, 20000, "first game imported");
+		snap = await waitForSnapshot(page, (s) => s.library_count === 1 && s.ui && s.ui.library_empty === false, 20000, "first game imported");
 		checks.equal(snap.library_count, 1, "tapping the empty-state ADD GAMES button imports a plain GB ROM");
 		let status = JSON.parse(await page.evaluate(() => window.MimiBridge.getImportStatus()));
 		checks.equal(status.added, 1, "import status reports 1 added");
@@ -307,8 +298,9 @@ async function main() {
 		//    focused, so Right + Enter launches it deterministically.
 		const sramData = fs.readFileSync(sramPath);
 		const sramId = (await import("node:crypto")).createHash("sha256").update(sramData).digest("hex");
+		await waitForSnapshot(page, (s) => s.ui && s.ui.library_empty === false && s.ui.add_button_rect && s.ui.add_button_rect.w > 0 && s.ui.add_button_rect.w < 250, 8000, "home library synced");
 		await pressAddGamesByTouch(page, [sramPath]);
-		snap = await waitForSnapshot(page, (s) => s.library_count === 2, 20000, "sram game imported");
+		snap = await waitForSnapshot(page, (s) => s.library_count === 2 && s.ui && s.ui.library_empty === false && s.ui.system_count === 1, 20000, "sram game imported");
 		await sleep(300);
 		await page.keyboard.press("ArrowRight");
 		await sleep(250);
@@ -362,7 +354,7 @@ async function main() {
 		checks.equal(cur.screen, "home", "home after exiting the second game");
 		await page.keyboard.press("v"); // mimi_y = Settings
 		await waitForSnapshot(page, (s) => s.screen === "settings", 8000, "settings opened");
-		for (let i = 0; i < 13; i++) {
+		for (let i = 0; i < 12; i++) {
 			await page.keyboard.press("ArrowDown");
 			await sleep(70);
 		}

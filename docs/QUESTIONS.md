@@ -4,23 +4,15 @@ Only open items live here. Resolved items are summarized at the bottom.
 
 ## Open
 
-1. **HTTPS origin for real PWA installation (WebAPK) and update testing.**
-   `http://localhost` (over `adb reverse`) is a secure context, so the
-   service worker, offline cache, IndexedDB, Web Audio and the app itself all
-   work on the phone. Chrome's install prompt (`beforeinstallprompt`) and a
-   silent service-worker update check normally require a publicly reachable
-   **HTTPS** origin. Storage is origin-scoped: switching from
-   `http://localhost:8060` to an HTTPS origin starts with an empty library
-   (ROMs stay on the old origin). Options:
-   - Keep localhost only for personal/dev use (current state: app runs in
-     Chrome, "Add to Home screen" creates a shortcut; offline works after
-     one load).
-   - Provide/approve an HTTPS host or tunnel (e.g. a private host, Tailscale
-     Funnel, Cloudflare Tunnel) and tell me the URL; I can then run the
-     install + update E2E on the phone. Not done because exposing a host or
-     tunnel needs your approval.
-   - Also note the GPL/MPL licenses of the bundled cores before any public
-     hosting (see `docs/third_party.md`) - not legal advice.
+1. **Permanent HTTPS host for the installed PWA / library.** The WebAPK
+   installed on the moto g34 is bound to the temporary HTTPS origin used for
+   its installation (a quick tunnel exposing only `build/web`; ROMs are never
+   served through it). The service worker precaches the whole app (engine,
+   all four cores, icons) so the installed app and its IndexedDB library work
+   offline, but Chrome only checks for app updates / keeps the WebAPK stable
+   while that exact origin exists. For long-term use, choose a stable HTTPS
+   host (or re-install from a new HTTPS origin and re-import the library
+   there - storage is origin-scoped).
 
 2. **Public distribution license review.** Nestopia (GPL-2.0), Gambatte
    (GPL-2.0), Snes9x (Snes9x license), mGBA (MPL-2.0). Fine for local
@@ -33,16 +25,26 @@ Only open items live here. Resolved items are summarized at the bottom.
    Gamepad API path itself is untested with real hardware. Connect a gamepad
    to the phone (or Edge on desktop) to verify, or accept it as untested.
 
-4. **Phone fullscreen layout.** In a normal Chrome tab with the URL bar and
-   bottom toolbar visible, the page is about 3:1 (817x271 CSS) and the
-   default `pixel` screen size renders a crisp 2x 480x270 canvas that fills
-   about 75% of the page height (about 44% of the width). Setting SCREEN
-   SIZE = Fill or running installed/fullscreen uses more of the screen. This
-   matches Mimi's `pixel` contract; tell me if you want the phone default to
-   be `fill` instead.
-
 ## Resolved during the build
 
+- **HTTPS origin for real PWA installation (WebAPK) and offline play.** With
+  the user's approval a temporary HTTPS tunnel was used to expose only the
+  static PWA in `build/web` (never ROMs, cores are part of the static PWA
+  and covered by the existing license note). On the moto g34, Chrome
+  offered the install prompt; tapping Home's INSTALL APP installed the WebAPK
+  (`org.chromium.webapk.a53530f70f21586cc_v2`, orange icon, standalone,
+  orientation `any`, theme color `#ff8a2b`). The 103 real ROMs from `D:\ROM`
+  were imported on that HTTPS origin through the real DocumentsUI picker.
+  Airplane-mode cold start from the home-screen icon boots the app from the
+  service-worker cache with all 103 titles listed and a GBA title plays
+  offline (see `docs/android-test.md`).
+- **Phone fullscreen layout.** Resolved: the UI is now responsive and fills
+  the window in portrait and landscape (logical coordinates are CSS pixels,
+  safe-area aware); the old fixed 480x270 letterboxed canvas and the
+  `pixel|fill|stretch` choice are gone (`Config.display_mode` is always
+  `responsive`). In browser mode Chrome toolbars still consume height; the
+  installed WebAPK uses the full screen (411x817 CSS portrait vs 411x761 in
+  a browser tab).
 - **Phone unlock PIN.** The phone was PIN-locked during the early session;
   it was unlocked interactively later, so the real-device tests ran over
   `adb forward`/`adb reverse`.
@@ -84,7 +86,7 @@ Only open items live here. Resolved items are summarized at the bottom.
   `visibilitychange` `autoPauseHiddenSession` covers normal (non-debugged)
   usage; both paths verified (desktop E2E for visibilitychange, phone for the
   gap path).
-- **Default shader profile showed "Vecino más cercano".** `sanitize_profile`
+- **Default shader profile showed "Vecino mǭs cercano".** `sanitize_profile`
   defaulted a missing `scaler.id` to `nearest`, so an empty stored default
   sanitized to nearest instead of "No shaders"; now defaults to `none` and
   tests cover `sanitize_profile({})`.

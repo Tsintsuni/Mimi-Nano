@@ -11,9 +11,6 @@ signal restored
 const CardButton = preload("res://src/ui/components/card_button.gd")
 const ActionHints = preload("res://src/ui/components/action_hints.gd")
 const NavRepeat = preload("res://src/ui/models/nav_repeat.gd")
-const CARD_SIZE := Vector2(88, 50)
-const VISIBLE := 5
-const SPACING := 6.0
 const SWIPE_THRESHOLD := 26.0
 const SWIPE_SUPPRESS_MS := 250
 const HINT_ACTIONS := [
@@ -34,6 +31,8 @@ var _empty_label: Label
 var _row: Control
 var _message_label: Label
 var _hints: Label
+var _actions_grid: GridContainer
+var _card_geom: Dictionary = {}
 var _prev_button: Button
 var _restore_button: Button
 var _next_button: Button
@@ -56,12 +55,22 @@ func _init() -> void:
 
 func _ready() -> void:
 	Locale.locale_changed.connect(_on_locale_changed)
+	Ui.changed.connect(_on_ui_changed)
+
+
+func _on_ui_changed() -> void:
+	_apply_layout()
+	if visible:
+		_refresh_cards()
+		_refresh_actions()
+		_refresh_status()
 
 
 func open(p_host: WebHost, thumb_provider: Callable, _return_focus: Control = null) -> void:
 	_host = p_host
 	_thumb_provider = thumb_provider
 	_nav.reset()
+	_apply_layout()
 	visible = true
 	_sel = maxi(0, _frames.size() - 1)
 	_status_key = ""
@@ -137,63 +146,59 @@ func _build() -> void:
 	add_child(dim)
 
 	_title = Label.new()
-	_title.position = Vector2(16, 3)
-	MimiThemeFactory.style_title(_title)
+	MimiThemeFactory.style_title(_title, MimiThemeFactory.TITLE_FONT_SIZE)
+	_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_title.add_theme_color_override("font_color", MimiPalette.ACCENT)
 	add_child(_title)
 
 	_status_label = Label.new()
-	_status_label.position = Vector2(16, 24)
-	_status_label.size = Vector2(448, 17)
 	_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_status_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_status_label.add_theme_color_override("font_color", MimiPalette.MIST)
+	_status_label.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
 	add_child(_status_label)
 
 	_row = Control.new()
-	_row.position = Vector2(0, 62)
-	_row.size = Vector2(480, 66)
 	_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_row)
 
 	_empty_label = Label.new()
-	_empty_label.position = Vector2(16, 88)
-	_empty_label.size = Vector2(448, 22)
 	_empty_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_empty_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_empty_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_empty_label.add_theme_color_override("font_color", MimiPalette.MIST)
 	add_child(_empty_label)
 
-	var actions := HBoxContainer.new()
-	actions.position = Vector2(24, 146)
-	actions.size = Vector2(432, 24)
-	actions.add_theme_constant_override("separation", 4)
-	add_child(actions)
+	_actions_grid = GridContainer.new()
+	_actions_grid.columns = 4
+	_actions_grid.add_theme_constant_override("h_separation", 6)
+	_actions_grid.add_theme_constant_override("v_separation", 6)
+	add_child(_actions_grid)
 
 	_prev_button = _make_action_button()
 	_prev_button.pressed.connect(_on_prev_pressed)
-	actions.add_child(_prev_button)
+	_actions_grid.add_child(_prev_button)
 
 	_restore_button = _make_action_button()
 	_restore_button.pressed.connect(_restore_selected)
-	actions.add_child(_restore_button)
+	_actions_grid.add_child(_restore_button)
 
 	_next_button = _make_action_button()
 	_next_button.pressed.connect(_on_next_pressed)
-	actions.add_child(_next_button)
+	_actions_grid.add_child(_next_button)
 
 	_back_button = _make_action_button()
 	_back_button.pressed.connect(func() -> void: close())
-	actions.add_child(_back_button)
+	_actions_grid.add_child(_back_button)
 
 	_message_label = Label.new()
-	_message_label.position = Vector2(16, 176)
-	_message_label.size = Vector2(448, 17)
 	_message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_message_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_message_label.add_theme_color_override("font_color", MimiPalette.ACCENT)
+	_message_label.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
 	add_child(_message_label)
 
 	_hints = ActionHints.new()
-	_hints.position = Vector2(16, 206)
-	_hints.size = Vector2(448, 34)
 	_hints.set_actions(HINT_ACTIONS)
 	add_child(_hints)
 
@@ -201,10 +206,66 @@ func _build() -> void:
 func _make_action_button() -> Button:
 	var button := Button.new()
 	button.focus_mode = Control.FOCUS_NONE
-	button.custom_minimum_size = Vector2(0, 24)
+	button.custom_minimum_size = Vector2(0, MimiThemeFactory.BUTTON_HEIGHT)
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.clip_text = true
+	button.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE if Ui.is_portrait() else MimiThemeFactory.FONT_SIZE)
 	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	return button
+
+
+## Responsive layout: a centered timeline of 5 (landscape) or 3 (portrait)
+## large thumbnails between the title and the message/action area; action
+## buttons in one row (landscape) or 2x2 (portrait).
+func _apply_layout() -> void:
+	if _title == null:
+		return
+	var content := Ui.content_rect(8.0)
+	var portrait := Ui.is_portrait()
+	var compact := Ui.is_short() and not portrait
+	var title_h := 22.0
+	_title.position = Vector2(content.position.x + 2.0, content.position.y)
+	_title.size = Vector2(content.size.x - 4.0, title_h)
+	_status_label.position = Vector2(content.position.x + 2.0, _title.position.y + title_h + 2.0)
+	_status_label.size = Vector2(content.size.x - 4.0, 16.0)
+	_hints.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
+	var hints_h := 32.0 if portrait else (0.0 if compact else 18.0)
+	_hints.visible = hints_h > 0.0
+	_hints.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if portrait else TextServer.AUTOWRAP_OFF
+	_hints.position = Vector2(content.position.x + 2.0, content.end.y - hints_h)
+	_hints.size = Vector2(content.size.x - 4.0, maxf(1.0, hints_h))
+	var btn_h := 44.0 if compact else 48.0
+	var action_rows := 2 if portrait else 1
+	_actions_grid.columns = 2 if portrait else 4
+	var actions_h := float(action_rows) * btn_h + float(action_rows - 1) * 6.0
+	var actions_y := _hints.position.y - (4.0 if compact else 6.0) - actions_h
+	_actions_grid.position = Vector2(content.position.x + 2.0, actions_y)
+	_actions_grid.size = Vector2(content.size.x - 4.0, actions_h)
+	for button: Button in [_prev_button, _restore_button, _next_button, _back_button]:
+		button.custom_minimum_size = Vector2(0, btn_h)
+		button.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
+	_message_label.position = Vector2(content.position.x + 2.0, actions_y - 4.0 - 18.0)
+	_message_label.size = Vector2(content.size.x - 4.0, 18.0)
+	var row_y := _status_label.position.y + 16.0 + 6.0
+	var row_h := maxf(66.0, _message_label.position.y - 6.0 - row_y)
+	_row.position = Vector2(content.position.x + 2.0, row_y)
+	_row.size = Vector2(content.size.x - 4.0, row_h)
+	_empty_label.position = _row.position
+	_empty_label.size = _row.size
+	_empty_label.add_theme_font_size_override("font_size", MimiThemeFactory.FONT_SIZE)
+	var visible_cards := 3 if portrait else 5
+	if compact and content.size.x < 640.0:
+		visible_cards = 3
+	var slot_w := _row.size.x / float(visible_cards)
+	var selected_h := clampf(roundf(slot_w * 0.75), 48.0, 120.0)
+	selected_h = minf(selected_h, maxf(48.0, row_h - 12.0))
+	var selected_w := roundf(selected_h * 4.0 / 3.0)
+	var neighbor_h := roundf(selected_h * 0.8)
+	var neighbor_w := roundf(neighbor_h * 4.0 / 3.0)
+	_card_geom = {
+		"visible": visible_cards, "selected": Vector2(selected_w, selected_h),
+		"neighbor": Vector2(neighbor_w, neighbor_h),
+	}
 
 
 func poll_timeline() -> void:
@@ -330,18 +391,23 @@ func _refresh_cards() -> void:
 	if _frames.is_empty():
 		return
 	var count := _frames.size()
-	var total_width := VISIBLE * CARD_SIZE.x + (VISIBLE - 1) * SPACING
-	var start_x := (480.0 - total_width) / 2.0
-	var first := _sel - VISIBLE / 2
+	var visible_cards := int(_card_geom.get("visible", 5))
+	var selected_size: Vector2 = _card_geom.get("selected", Vector2(120, 90))
+	var neighbor_size: Vector2 = _card_geom.get("neighbor", Vector2(96, 72))
+	var row_size := _row.size
+	var first := clampi(_sel - visible_cards / 2, 0, maxi(0, count - visible_cards))
 	var newest_frame := _frames[count - 1]
-	for slot in VISIBLE:
+	for slot in visible_cards:
 		var index := first + slot
 		if index < 0 or index >= count:
 			continue
 		var selected := index == _sel
-		var card_size := CARD_SIZE if selected else Vector2(76, 43)
-		var x := start_x + slot * (CARD_SIZE.x + SPACING) + (CARD_SIZE.x - card_size.x) / 2.0
-		var y := 4.0 if selected else 12.0
+		var card_size := selected_size if selected else neighbor_size
+		# Evenly spaced slots keep every card (including the larger selected one
+		# at the first/last slot) fully inside the row.
+		var slot_center := row_size.x * (float(slot) + 0.5) / float(visible_cards)
+		var x := slot_center - card_size.x * 0.5
+		var y := (row_size.y - card_size.y) * 0.5
 		var frame := _frames[index]
 
 		var card := CardButton.new()
@@ -361,14 +427,15 @@ func _refresh_cards() -> void:
 			rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 			rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			rect.position = Vector2(3, 3)
-			rect.size = card_size - Vector2(6, 14)
+			rect.size = Vector2(card_size.x - 6.0, maxf(8.0, card_size.y - 20.0))
 			card.add_custom_content(rect)
 
 		var label := Label.new()
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		label.position = Vector2(0, card_size.y - 15)
-		label.size = Vector2(card_size.x, 14)
+		label.position = Vector2(0, card_size.y - 19)
+		label.size = Vector2(card_size.x, 16)
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		label.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
 		label.add_theme_color_override("font_color", MimiPalette.WHITE if selected else MimiPalette.MIST)
 		if index == count - 1:

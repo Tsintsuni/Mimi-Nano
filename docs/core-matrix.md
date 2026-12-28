@@ -118,3 +118,27 @@ Known issues / notes:
 - Physical Bluetooth/USB gamepad hardware was not available; keyboard events
   and Godot's Gamepad API path were exercised via `controller_settings` screen
   and `Controls` headless tests. Touch gamepad is the primary verified path.
+
+## 5. Real D:\ROM library boot matrix (phone, HTTPS origin)
+
+All 103 single-ROM zips from `D:\ROM` were staged to the phone, imported
+through the real Android DocumentsUI picker on the installed PWA's HTTPS
+origin, and booted one by one through the real Home touch UI in portrait by
+`tests/e2e/phone_roms.mjs` (each title had to reach `startup_state=1`, present
+>= 12 frames, pull audio frames from its core, then pause with the touch MENU
+button and exit via EXIT back to Home):
+
+| System | Core | Titles | Launched | Failures | Frames at check (min..max) | Audio frames at check (min..max) |
+| --- | --- | --- | --- | --- | --- | --- |
+| NES | Nestopia | 10 | 10 | 0 | 12..26 | 11,117..25,493 |
+| SNES | Snes9x | 22 | 22 | 0 | 12..26 | 7,388..15,385 |
+| Game Boy / Game Boy Color | Gambatte | 32 (21 + 11) | 32 | 0 | 12..21 | 9,321..13,161 |
+| Game Boy Advance | mGBA | 39 | 39 | 0 | 12..26 | 15,524..36,194 |
+| **Total** | | **103** | **103 unique** | **0** | | |
+
+`phone_roms.mjs` 8/8 checks (0 failures, 0 retries; `build/screenshots/phone/
+roms_report.json`). In the installed standalone WebAPK (`phone_installed.mjs`
+44/44) Game Boy (Gambatte) played in portrait and rotated to landscape, and
+after forcing airplane mode + force-stopping Chrome, a cold start from the
+home-screen icon listed all 103 titles and ran Advance Wars (GBA, mGBA)
+offline with audio, touch pause, landscape rotation and EXIT.

@@ -25,7 +25,7 @@ func clear_systems() -> void:
 		child.queue_free()
 
 
-func add_system_card(text: String, position: Vector2, card_size: Vector2, selected: bool, tag_color: Color, index: int) -> void:
+func add_system_card(text: String, position: Vector2, card_size: Vector2, selected: bool, tag_color: Color, index: int) -> CardButton:
 	var card := CardButton.new()
 	card.position = position
 	card.size = card_size
@@ -36,6 +36,7 @@ func add_system_card(text: String, position: Vector2, card_size: Vector2, select
 	card.set_meta("index", index)
 	card.pressed.connect(func() -> void: system_card_pressed.emit(index))
 	system_row.add_child(card)
+	return card
 
 
 func begin_game_refresh() -> void:
@@ -83,19 +84,19 @@ func configure_favorite_badge(card: Button, card_size: Vector2, system: String, 
 	badge.set_meta("kind", "favorite_badge")
 	badge.set_meta("system", system)
 	badge.set_meta("path", path)
-	badge.position = Vector2(card_size.x - 34.0, card_size.y - 18.0)
-	badge.size = Vector2(28.0, 12.0)
+	# Large enough to tap comfortably on a phone while staying inside the card.
+	badge.position = Vector2(card_size.x - 50.0, card_size.y - 30.0)
+	badge.size = Vector2(48.0, 28.0)
 	badge.text = Locale.t("home.favorite_badge")
-	var normal_style := MimiThemeFactory.flat_box(
+	badge.clip_text = true
+	badge.add_theme_font_size_override("font_size", 10)
+	badge.add_theme_stylebox_override("normal", MimiThemeFactory.button_box(
 		MimiPalette.DEEP if favorite else MimiPalette.INK,
 		MimiPalette.ACCENT if favorite else MimiPalette.STEEL,
-		1, 0
-	)
-	var hover_style := MimiThemeFactory.flat_box(MimiPalette.DEEP, MimiPalette.WHITE, 1, 0)
-	var pressed_style := MimiThemeFactory.flat_box(MimiPalette.ACCENT, MimiPalette.WHITE, 1, 0)
-	badge.add_theme_stylebox_override("normal", normal_style)
-	badge.add_theme_stylebox_override("hover", hover_style)
-	badge.add_theme_stylebox_override("pressed", pressed_style)
+		1, 2, 2
+	))
+	badge.add_theme_stylebox_override("hover", MimiThemeFactory.button_box(MimiPalette.DEEP, MimiPalette.WHITE, 1, 2, 2))
+	badge.add_theme_stylebox_override("pressed", MimiThemeFactory.button_box(MimiPalette.ACCENT, MimiPalette.WHITE, 1, 2, 2))
 	badge.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 	badge.add_theme_color_override("font_color", MimiPalette.WHITE if favorite else MimiPalette.MIST)
 	badge.add_theme_color_override("font_hover_color", MimiPalette.WHITE)

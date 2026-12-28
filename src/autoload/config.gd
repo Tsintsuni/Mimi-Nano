@@ -19,10 +19,12 @@ const CONFIG_PATH := "user://config.json"
 const SUPPORTED_LOCALES: Array[String] = ["en", "es_MX"]
 const TOUCH_CHOICES: Array[String] = ["auto", "on", "off"]
 const SOUND_CHOICES: Array[String] = ["off", "low", "medium", "high"]
-const DISPLAY_MODES: Array[String] = ["pixel", "fill", "stretch"]
+## The UI is always responsive full-window now; legacy pixel/fill/stretch
+## values from older configs sanitize to "responsive".
+const DISPLAY_MODES: Array[String] = ["responsive"]
 const ASPECT_MODES: Array[String] = ["core", "raw", "4:3", "16:9"]
-const BODY_TEXT_SIZES := [8, 9, 10]
-const BODY_TEXT_DEFAULT := 9
+const BODY_TEXT_SIZES := [11, 12, 13]
+const BODY_TEXT_DEFAULT := 12
 const TOUCH_OPACITY_MIN := 30
 const TOUCH_OPACITY_MAX := 100
 const TOUCH_OPACITY_DEFAULT := 65
@@ -40,7 +42,7 @@ const DEFAULTS := {
 	"ui_sound": "low",
 	"ui_effects": true,
 	"body_text_size": BODY_TEXT_DEFAULT,
-	"display_mode": "pixel",
+	"display_mode": "responsive",
 	"aspect_mode": "core",
 	"controller_bindings": {},
 	"core_options": {},
@@ -153,12 +155,11 @@ func set_body_text_size(size: int) -> bool:
 
 
 func get_display_mode() -> String:
-	var mode := str(data.get("display_mode", "pixel"))
-	return mode if mode in DISPLAY_MODES else "pixel"
+	return "responsive"
 
 
-func set_display_mode(mode: String) -> bool:
-	return set_value("display_mode", mode)
+func set_display_mode(_mode: String) -> bool:
+	return set_value("display_mode", "responsive")
 
 
 func get_aspect_mode() -> String:
@@ -360,8 +361,7 @@ func _validate(key: String, value: Variant) -> Variant:
 			var body_size := int(value) if (value is int or value is float) else BODY_TEXT_DEFAULT
 			return body_size if body_size in BODY_TEXT_SIZES else BODY_TEXT_DEFAULT
 		"display_mode":
-			var display_mode := str(value) if value != null else ""
-			return display_mode if display_mode in DISPLAY_MODES else "pixel"
+			return "responsive"
 		"aspect_mode":
 			var aspect_mode := str(value) if value != null else ""
 			return aspect_mode if aspect_mode in ASPECT_MODES else "core"

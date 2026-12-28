@@ -621,13 +621,18 @@
 		var mq = function (q) {
 			try { return window.matchMedia(q).matches; } catch (err) { return false; }
 		};
+		var vv = window.visualViewport;
 		return JSON.stringify({
 			href: String(window.location.href),
 			hidden: !!document.hidden,
 			visibility: document.visibilityState || "visible",
 			dpr: window.devicePixelRatio || 1,
 			viewport: [window.innerWidth || 0, window.innerHeight || 0],
-			standalone: mq("(display-mode: standalone)") || window.navigator.standalone === true,
+			visualViewport: vv ? [Math.round(vv.width), Math.round(vv.height)] : [window.innerWidth || 0, window.innerHeight || 0],
+			screen_size: [window.screen ? window.screen.width : 0, window.screen ? window.screen.height : 0],
+			orientation: (window.innerHeight > window.innerWidth) ? "portrait" : "landscape",
+			standalone: mq("(display-mode: standalone)") || mq("(display-mode: fullscreen)") ||
+				mq("(display-mode: minimal-ui)") || window.navigator.standalone === true,
 			online: navigator.onLine !== false,
 			jsErrors: jsErrorLog,
 			safeArea: safeAreaCache
@@ -803,6 +808,8 @@
 	function isStandalone() {
 		try {
 			return (window.matchMedia("(display-mode: standalone)").matches ||
+				window.matchMedia("(display-mode: fullscreen)").matches ||
+				window.matchMedia("(display-mode: minimal-ui)").matches ||
 				window.navigator.standalone === true) ? 1 : 0;
 		} catch (err) {
 			return 0;
@@ -1609,6 +1616,13 @@
 		armAudioUnlock();
 		probeSafeArea();
 		window.addEventListener("resize", probeSafeArea);
+		window.addEventListener("orientationchange", function () {
+			probeSafeArea();
+			setTimeout(probeSafeArea, 250);
+		});
+		if (window.visualViewport && window.visualViewport.addEventListener) {
+			window.visualViewport.addEventListener("resize", probeSafeArea);
+		}
 		claimServiceWorker();
 		refreshRomsCache();
 		refreshStorageEstimate();

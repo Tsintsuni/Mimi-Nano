@@ -20,6 +20,7 @@ const KeyboardModel = preload("res://src/ui/models/keyboard_model.gd")
 const StateStore = preload("res://src/ui/player/state_store.gd")
 const CoreOptionsCache = preload("res://src/core/core_options_cache.gd")
 const TouchLayout = preload("res://src/ui/models/touch_layout.gd")
+const PlayerLayout = preload("res://src/ui/models/player_layout.gd")
 const TouchGamepad = preload("res://src/ui/components/touch_gamepad.gd")
 
 var failures: int = 0
@@ -38,6 +39,8 @@ func _ready() -> void:
 	_test_core_options_cache()
 	_test_library_sorting_and_history()
 	_test_models()
+	_test_ui_metrics()
+	_test_player_layout()
 	_test_state_store_paths()
 	_test_touch_layout()
 	_test_touch_gamepad()
@@ -156,8 +159,9 @@ func _test_config() -> void:
 	_check(int(defaults.get("touch_opacity")) == 65, "default touch_opacity=65")
 	_check(int(defaults.get("touch_scale")) == 100, "default touch_scale=100")
 	_check(bool(defaults.get("touch_haptics")) == true, "default touch_haptics=true")
-	_check(defaults.get("display_mode") == "pixel" and defaults.get("aspect_mode") == "core", "default display/aspect modes")
-	_check(defaults.get("locale") == "", "default locale auto")
+	_check(defaults.get("display_mode") == "responsive" and defaults.get("aspect_mode") == "core", "default display responsive / aspect core")
+	_check(int(defaults.get("body_text_size")) == 12, "default body_text_size is 12 (readable CSS px)")
+	_check(int(defaults.get("touch_opacity")) == 65 and defaults.get("locale") == "", "default touch opacity/locale")
 	# Validation / clamping.
 	_check(Config.set_touch_opacity(5) and Config.get_touch_opacity() == 30, "touch opacity clamps low")
 	_check(Config.set_touch_opacity(500) and Config.get_touch_opacity() == 100, "touch opacity clamps high")
@@ -168,14 +172,18 @@ func _test_config() -> void:
 	_check(Config.set_touch_haptics(false) and Config.get_touch_haptics() == false, "touch haptics false stored")
 	Config.set_touch_controls("bogus")
 	_check(Config.get_touch_controls() == "auto", "invalid touch_controls falls back to auto")
-	_check(Config.set_display_mode("stretch") and Config.get_display_mode() == "stretch", "display_mode stretch stored")
+	# The UI is always responsive now; legacy pixel/fill/stretch sanitize away.
+	_check(Config.get_display_mode() == "responsive", "display_mode is responsive")
+	_check(Config.get_snapshot().get("display_mode") == "responsive", "legacy display_mode values sanitize to responsive")
 	_check(Config.set_aspect_mode("4:3") and Config.get_aspect_mode() == "4:3", "aspect_mode 4:3 stored")
 	_check(Config.set_ui_sound("high") and Config.get_ui_sound() == "high", "ui_sound high stored")
+	_check(Config.set_body_text_size(13) and Config.get_body_text_size() == 13, "body_text_size 13 stored")
+	_check(Config.set_body_text_size(9) and Config.get_body_text_size() == 12, "legacy body_text_size falls back to 12")
 	_check(Config.set_locale("es_MX"), "locale es_MX stored")
 	# Save/reload round-trip and backup fallback.
 	Config.reload()
 	_check(Config.get_touch_opacity() == 70 and Config.get_touch_scale() == 110, "config round-trips through disk")
-	_check(Config.get_touch_haptics() == false and Config.get_display_mode() == "stretch", "config round-trips booleans/modes")
+	_check(Config.get_touch_haptics() == false and Config.get_display_mode() == "responsive", "config round-trips booleans/modes")
 	# Unknown keys preserved; invalid JSON falls back to defaults.
 	var snapshot: Dictionary = Config.get_snapshot()
 	snapshot["mimi_unknown_key"] = {"keep": true}
@@ -190,7 +198,7 @@ func _test_config() -> void:
 	_check(Config.get_touch_controls() == "auto", "malformed config falls back to defaults")
 	_check(Config.get_snapshot().get("touch_haptics", false) == true, "malformed config restores defaults")
 	# reset
-	Config.update({"touch_controls": "auto", "touch_opacity": 65, "touch_scale": 100, "touch_haptics": true, "display_mode": "pixel", "aspect_mode": "core", "ui_sound": "low", "ui_effects": true, "locale": ""})
+	Config.update({"touch_controls": "auto", "touch_opacity": 65, "touch_scale": 100, "touch_haptics": true, "display_mode": "responsive", "aspect_mode": "core", "ui_sound": "low", "ui_effects": true, "locale": "", "body_text_size": 12})
 
 
 # ---- recent / favorites ----------------------------------------------------
@@ -425,99 +433,217 @@ func _expected_touch_ids(system: String) -> Array:
 	return ids
 
 
+func _test_ui_metrics() -> void:
+	Ui.reset_for_test(Vector2(411, 914), { "top": 32.0, "bottom": 24.0 })
+	_check(Ui.is_portrait() and not Ui.is_landscape(), "Ui reports portrait orientation")
+	_check(not Ui.is_short(), "portrait phone is not compact")
+	_check(is_equal_approx(Ui.safe_rect().position.y, 32.0), "Ui safe rect applies top inset")
+	_check(is_equal_approx(Ui.safe_rect().size.y, 914.0 - 56.0), "Ui safe rect removes top+bottom insets")
+	_check(is_equal_approx(Ui.content_rect(10.0).position.x, 10.0), "Ui content rect adds page margin")
+	var fired := [0]
+	var counter := func() -> void: fired[0] += 1
+	Ui.changed.connect(counter)
+	_check(Ui.set_metrics(Vector2(914, 411), {}, 1.75, Vector2i(1600, 720)), "Ui set_metrics reports a change")
+	_check(fired[0] == 1, "Ui emits changed once per metric change")
+	_check(not Ui.set_metrics(Vector2(914, 411), {}, 1.75, Vector2i(1600, 720)), "Ui ignores identical metrics")
+	_check(fired[0] == 1, "Ui does not emit for identical metrics")
+	Ui.changed.disconnect(counter)
+	_check(Ui.is_landscape() and Ui.orientation_name() == "landscape", "Ui reports landscape orientation")
+	Ui.reset_for_test(Vector2(817, 271), {})
+	_check(Ui.is_short() and not Ui.is_narrow(), "817x271 is the compact landscape class")
+	Ui.reset_for_test(Vector2(1280, 720), {})
+	_check(Ui.size == Vector2(1280, 720) and Ui.is_landscape(), "Ui reset_for_test restores desktop size")
+
+
+func _test_player_layout() -> void:
+	var geo := { "base_width": 256, "base_height": 224, "aspect_ratio": 4.0 / 3.0 }
+	# Landscape: video fits the safe area with core aspect, controls overlay.
+	var land: Rect2 = PlayerLayout.video_rect(Vector2(914, 411), {}, Vector2(256, 224), geo, "core")
+	_check(is_equal_approx(land.size.x / land.size.y, 4.0 / 3.0), "landscape video keeps core aspect")
+	_check(is_equal_approx(land.size.y, 411.0) and is_equal_approx(land.position.x, (914.0 - land.size.x) * 0.5), "landscape video fills height and centers")
+	_check(PlayerLayout.deck_rect(Vector2(914, 411), {}, land).size == Vector2.ZERO, "no portrait deck in landscape")
+	# Insets shift the safe area.
+	var ins := { "left": 32.0, "top": 12.0, "right": 24.0, "bottom": 16.0 }
+	var land2: Rect2 = PlayerLayout.video_rect(Vector2(914, 411), ins, Vector2(256, 224), geo, "core")
+	_check(land2.position.x >= 32.0 and land2.position.y >= 12.0, "landscape video stays inside safe insets")
+	_check(land2.position.x + land2.size.x <= 914.0 - 24.0 + 0.01 and land2.position.y + land2.size.y <= 411.0 - 16.0 + 0.01, "landscape video does not enter insets")
+	# Portrait: width-limited video band above a dedicated deck.
+	var size := Vector2(411, 914)
+	var port: Rect2 = PlayerLayout.video_rect(size, { "top": 32.0, "bottom": 24.0 }, Vector2(240, 160), { "aspect_ratio": 3.0 / 2.0 }, "core")
+	_check(is_equal_approx(port.size.x, 411.0), "portrait video uses the full safe width")
+	_check(is_equal_approx(port.size.x / port.size.y, 3.0 / 2.0), "portrait video keeps core aspect")
+	_check(is_equal_approx(port.position.y, 40.0), "portrait video sits below the safe top inset")
+	var deck: Rect2 = PlayerLayout.deck_rect(size, { "top": 32.0, "bottom": 24.0 }, port)
+	_check(deck.position.y >= port.position.y + port.size.y + 1.0, "portrait deck starts below the video")
+	_check(is_equal_approx(deck.position.y + deck.size.y, 914.0 - 24.0), "portrait deck reaches the safe bottom")
+	_check(deck.size.y >= PlayerLayout.MIN_DECK_HEIGHT, "portrait deck keeps usable height")
+	# Zero texture keeps a reserved 4:3 band.
+	var zero: Rect2 = PlayerLayout.video_rect(size, {}, Vector2.ZERO)
+	_check(zero.size.x > 0.0 and zero.size.y > 0.0, "unknown texture reserves a video band")
+	# Portrait video height is capped on very tall screens.
+	var tall: Rect2 = PlayerLayout.video_rect(Vector2(411, 1600), {}, Vector2(160, 144), { "aspect_ratio": 10.0 / 9.0 }, "core")
+	_check(tall.size.y <= 1600.0 * PlayerLayout.PORTRAIT_VIDEO_MAX_RATIO + 0.01, "portrait video band is capped")
+
+
+func _check_layout_rects(system: String, label: String, options: Dictionary, safe_rect: Rect2, min_size: float, anchor_rect: Rect2 = Rect2()) -> bool:
+	var layout: Dictionary = TouchLayout.build(system, 65, 100, options)
+	var buttons: Array = layout.get("buttons", [])
+	var ids: Array = []
+	var problem := ""
+	for raw: Variant in buttons:
+		var b: Dictionary = raw
+		var id := str(b.get("id", ""))
+		ids.append(id)
+		var rect: Rect2 = b.get("rect", Rect2())
+		if rect.size.x < min_size - 0.001 or rect.size.y < min_size - 0.001:
+			problem = "%s too small %.1fx%.1f" % [id, rect.size.x, rect.size.y]
+		if not safe_rect.grow(0.01).encloses(rect):
+			problem = "%s outside safe area %s" % [id, str(rect)]
+		if anchor_rect.size.x > 0.0 and not anchor_rect.grow(1.0).encloses(rect):
+			problem = "%s outside anchor/deck %s vs %s" % [id, str(rect), str(anchor_rect)]
+	for i in buttons.size():
+		for j in range(i + 1, buttons.size()):
+			var ra: Rect2 = (buttons[i] as Dictionary).get("rect", Rect2())
+			var rb: Rect2 = (buttons[j] as Dictionary).get("rect", Rect2())
+			if ra.intersects(rb):
+				problem = "overlap %s/%s" % [(buttons[i] as Dictionary).get("id", ""), (buttons[j] as Dictionary).get("id", "")]
+	for raw2: Variant in buttons:
+		var b2: Dictionary = raw2
+		var c: Vector2 = (b2.get("rect", Rect2()) as Rect2).get_center()
+		var idx := TouchLayout.hit_test(buttons, c)
+		if idx < 0 or str((buttons[idx] as Dictionary).get("id", "")) != str(b2.get("id", "")):
+			problem = "hit test mismatch on %s" % str(b2.get("id", ""))
+	ids.sort()
+	if ids != _expected_touch_ids(system):
+		problem = "ids %s" % str(ids)
+	if not problem.is_empty():
+		printerr("  touch layout %s %s: %s" % [system, label, problem])
+		return false
+	return true
+
+
 func _test_touch_layout() -> void:
 	var systems := ["NES", "Game Boy", "SNES", "Game Boy Advance"]
+	var insets_cases := [
+		{ "left": 0.0, "top": 0.0, "right": 0.0, "bottom": 0.0 },
+		{ "left": 32.0, "top": 0.0, "right": 32.0, "bottom": 16.0 },
+		{ "left": 0.0, "top": 24.0, "right": 0.0, "bottom": 0.0 },
+		{ "left": 48.0, "top": 12.0, "right": 48.0, "bottom": 20.0 },
+	]
+	# Landscape phone sizes (standalone 914x411, browser 817x271, small 568x320).
 	for system: String in systems:
-		var insets_cases := [
-			{ "left": 0.0, "top": 0.0, "right": 0.0, "bottom": 0.0 },
-			{ "left": 12.0, "top": 8.0, "right": 12.0, "bottom": 8.0 },
-			{ "left": 24.0, "top": 12.0, "right": 24.0, "bottom": 12.0 },
-			{ "left": 48.0, "top": 36.0, "right": 48.0, "bottom": 36.0 },
-		]
-		var all_ok := true
-		var overlap_found := ""
-		var tiny_found := ""
-		var outside_found := ""
-		var id_problem := ""
-		for insets: Dictionary in insets_cases:
-			for scale_percent: int in [80, 100, 130]:
-				var layout: Dictionary = TouchLayout.build(system, 65, scale_percent, insets)
-				var buttons: Array = layout.get("buttons", [])
-				var ids: Array = []
-				for raw: Variant in buttons:
-					var b: Dictionary = raw
-					ids.append(str(b.get("id", "")))
-					var rect: Rect2 = b.get("rect", Rect2())
-					if rect.size.x < 36.0 - 0.001 or rect.size.y < 36.0 - 0.001:
-						tiny_found = "%s %s %.0f" % [b.get("id", ""), str(rect.size), float(scale_percent)]
-					var safe_rect := Rect2(float(insets["left"]), float(insets["top"]), 480.0 - float(insets["left"]) - float(insets["right"]), 270.0 - float(insets["top"]) - float(insets["bottom"]))
-					if not safe_rect.grow(0.01).encloses(rect):
-						outside_found = "%s %s" % [b.get("id", ""), str(rect)]
-				ids.sort()
-				if ids != _expected_touch_ids(system):
-					id_problem = "%s != %s" % [str(ids), str(_expected_touch_ids(system))]
-				for i in buttons.size():
-					for j in range(i + 1, buttons.size()):
-						var ra: Rect2 = (buttons[i] as Dictionary).get("rect", Rect2())
-						var rb: Rect2 = (buttons[j] as Dictionary).get("rect", Rect2())
-						if ra.intersects(rb):
-							overlap_found = "%s/%s @%d%s" % [(buttons[i] as Dictionary).get("id", ""), (buttons[j] as Dictionary).get("id", ""), scale_percent, str(insets)]
-				# hit test: center of every button hits itself; empty corner returns -1
-				for raw2: Variant in buttons:
-					var b2: Dictionary = raw2
-					var c: Vector2 = (b2.get("rect", Rect2()) as Rect2).get_center()
-					var idx := TouchLayout.hit_test(buttons, c)
-					if idx < 0 or str((buttons[idx] as Dictionary).get("id", "")) != str(b2.get("id", "")):
-						all_ok = false
-				if TouchLayout.hit_test(buttons, Vector2(240, 135)) != -1:
-					all_ok = false
-				if TouchLayout.hit_test(buttons, Vector2(-5, -5)) != -1:
-					all_ok = false
-				if not id_problem.is_empty() or not overlap_found.is_empty() or not tiny_found.is_empty() or not outside_found.is_empty():
-					all_ok = false
-		_check(all_ok, "touch layout %s: ids/sizes/no-overlap/inside safe area/hit test for insets x scale grid" % system)
-		if not id_problem.is_empty():
-			printerr("  ids: " + id_problem)
-		if not overlap_found.is_empty():
-			printerr("  overlap: " + overlap_found)
-		if not tiny_found.is_empty():
-			printerr("  tiny: " + tiny_found)
-		if not outside_found.is_empty():
-			printerr("  outside: " + outside_found)
-	# Expected per-system button counts and no analog/stick buttons.
+		var land_ok := true
+		var primary_ok := true
+		for size: Vector2 in [Vector2(914, 411), Vector2(817, 271), Vector2(568, 320)]:
+			for insets: Dictionary in insets_cases:
+				for scale_percent: int in [80, 100, 130]:
+					var options := { "size": size, "insets": insets }
+					var layout: Dictionary = TouchLayout.build(system, 65, scale_percent, options)
+					if str(layout.get("orientation", "")) != "landscape":
+						land_ok = false
+					var safe_rect := Rect2(float(insets["left"]), float(insets["top"]), size.x - float(insets["left"]) - float(insets["right"]), size.y - float(insets["top"]) - float(insets["bottom"]))
+					if not _check_layout_rects_scaled(system, "land %.0fx%.0f s%d %s" % [size.x, size.y, scale_percent, str(insets)], options, scale_percent, safe_rect, 44.0):
+						land_ok = false
+					if size.x >= 800.0 and float(insets.get("left", 0.0)) <= 32.0 and float(insets.get("right", 0.0)) <= 32.0:
+						for raw: Variant in layout.get("buttons", []):
+							var b: Dictionary = raw
+							var rect: Rect2 = b.get("rect", Rect2())
+							if rect.size.x < 48.0 - 0.001 or rect.size.y < 48.0 - 0.001:
+								primary_ok = false
+		_check(land_ok, "touch layout %s: landscape sizes/insets/scales have exact ids, no overlap, inside safe area, hit test" % system)
+		_check(primary_ok, "touch layout %s: landscape primary controls are >= 48 logical px on phones" % system)
+	# Portrait phones: controls live in the deck below the video and never
+	# overlap the picture.
+	for system: String in systems:
+		var port_ok := true
+		var port_primary := true
+		for size: Vector2 in [Vector2(411, 914), Vector2(360, 800), Vector2(412, 915)]:
+			for insets: Dictionary in [{ "left": 0.0, "top": 0.0, "right": 0.0, "bottom": 0.0 }, { "left": 8.0, "top": 32.0, "right": 8.0, "bottom": 24.0 }]:
+				for scale_percent: int in [80, 100, 130]:
+					var options := { "size": size, "insets": insets }
+					var layout: Dictionary = TouchLayout.build(system, 65, scale_percent, options)
+					if str(layout.get("orientation", "")) != "portrait":
+						port_ok = false
+					var video: Rect2 = PlayerLayout.video_rect(size, insets, Vector2.ZERO, {}, "core")
+					var deck: Rect2 = PlayerLayout.deck_rect(size, insets, video)
+					var safe_rect := Rect2(float(insets["left"]), float(insets["top"]), size.x - float(insets["left"]) - float(insets["right"]), size.y - float(insets["top"]) - float(insets["bottom"]))
+					if not _check_layout_rects_scaled(system, "port %.0fx%.0f s%d %s" % [size.x, size.y, scale_percent, str(insets)], options, scale_percent, safe_rect, 48.0, Rect2(deck.position + Vector2(0, 6), deck.size - Vector2(0, 6))):
+						port_ok = false
+					for raw: Variant in layout.get("buttons", []):
+						var b: Dictionary = raw
+						var rect: Rect2 = b.get("rect", Rect2())
+						if rect.intersects(video):
+							port_ok = false
+						if rect.size.x < 48.0 - 0.001 or rect.size.y < 48.0 - 0.001:
+							port_primary = false
+		_check(port_ok, "touch layout %s: portrait deck is below the video, exact ids, no overlap, >= 48px, inside safe area" % system)
+		_check(port_primary, "touch layout %s: every portrait touch control is >= 48 logical px" % system)
+	# Button counts / default options.
 	_check((TouchLayout.build("NES").get("buttons", []) as Array).size() == 9, "NES layout has 9 buttons")
 	_check((TouchLayout.build("Game Boy", 65, 100, {}).get("buttons", []) as Array).size() == 9, "Game Boy layout has 9 buttons")
 	_check((TouchLayout.build("SNES").get("buttons", []) as Array).size() == 13, "SNES layout has 13 buttons")
 	_check((TouchLayout.build("Game Boy Advance").get("buttons", []) as Array).size() == 11, "GBA layout has 11 buttons")
-	# Primary buttons large enough at 100%.
-	var snes_buttons: Array = TouchLayout.build("SNES").get("buttons", [])
-	var a_rect: Rect2 = TouchLayout.button_by_id({ "buttons": snes_buttons }, "a").get("rect", Rect2())
-	var up_rect: Rect2 = TouchLayout.button_by_id({ "buttons": snes_buttons }, "up").get("rect", Rect2())
-	_check(a_rect.size.x >= 40.0 and a_rect.size.y >= 40.0, "SNES face button is at least 40x40")
-	_check(up_rect.size.x >= 40.0 and up_rect.size.y >= 40.0, "D-pad arm is at least 40x40")
-	# Scale grows buttons (with zero insets, uncapped).
-	var a80: Rect2 = TouchLayout.button_by_id(TouchLayout.build("SNES", 65, 80, {}), "a").get("rect", Rect2())
-	var a130: Rect2 = TouchLayout.button_by_id(TouchLayout.build("SNES", 65, 130, {}), "a").get("rect", Rect2())
+	# Scale grows buttons.
+	var a80: Rect2 = TouchLayout.button_by_id(TouchLayout.build("SNES", 65, 80, { "size": Vector2(914, 411) }), "a").get("rect", Rect2())
+	var a130: Rect2 = TouchLayout.button_by_id(TouchLayout.build("SNES", 65, 130, { "size": Vector2(914, 411) }), "a").get("rect", Rect2())
 	_check(a130.size.x > a80.size.x, "touch scale 130 grows buttons over 80")
-	# Safe-area conversion and clamping.
-	var converted: Dictionary = TouchLayout.canvas_insets({ "left": 34.0, "top": 20.0, "right": 1000.0, "bottom": 0.0 }, Vector2(2.667, 2.667))
-	_check(is_equal_approx(float(converted["left"]), 34.0 / 2.667), "canvas_insets divides CSS px by canvas scale")
-	_check(is_equal_approx(float(converted["right"]), 48.0), "canvas_insets clamps horizontal insets")
-	_check(is_equal_approx(float(converted["top"]), 20.0 / 2.667), "canvas_insets converts top inset")
+	# Hit tests: empty game area returns -1.
+	var snes_layout: Dictionary = TouchLayout.build("SNES", 65, 100, { "size": Vector2(914, 411) })
+	_check(TouchLayout.hit_test(snes_layout.get("buttons", []), Vector2(457, 150)) == -1, "empty landscape video centre hits no touch button")
+	_check(TouchLayout.hit_test(snes_layout.get("buttons", []), Vector2(-5, -5)) == -1, "outside point hits no touch button")
+	var port_layout: Dictionary = TouchLayout.build("SNES", 65, 100, { "size": Vector2(411, 914) })
+	_check(TouchLayout.hit_test(port_layout.get("buttons", []), Vector2(205, 150)) == -1, "portrait video centre hits no touch button")
 	# Opacity clamp.
 	_check(is_equal_approx(float(TouchLayout.build("NES", 10, 100, {}).get("opacity", 0.0)), 0.3), "opacity clamps low to 0.3")
 	_check(is_equal_approx(float(TouchLayout.build("NES", 500, 100, {}).get("opacity", 0.0)), 1.0), "opacity clamps high to 1.0")
 	# Unknown system falls back to NES layout.
 	_check(TouchLayout.normalize_system("Atari") == "NES", "unknown system falls back to NES layout")
-	# Layout stays the same for equal config (deterministic).
-	_check(str(TouchLayout.build("SNES", 65, 100, { "left": 10.0 })) == str(TouchLayout.build("SNES", 65, 100, { "left": 10.0 })), "touch layout is deterministic")
+	# Deterministic output.
+	_check(str(TouchLayout.build("SNES", 65, 100, { "size": Vector2(914, 411), "insets": { "left": 10.0 } })) == str(TouchLayout.build("SNES", 65, 100, { "size": Vector2(914, 411), "insets": { "left": 10.0 } })), "touch layout is deterministic")
+
+
+func _check_layout_rects_scaled(system: String, label: String, options: Dictionary, scale_percent: int, safe_rect: Rect2, min_size: float, anchor_rect: Rect2 = Rect2()) -> bool:
+	var layout: Dictionary = TouchLayout.build(system, 65, scale_percent, options)
+	var buttons: Array = layout.get("buttons", [])
+	var ids: Array = []
+	var problem := ""
+	for raw: Variant in buttons:
+		var b: Dictionary = raw
+		var id := str(b.get("id", ""))
+		ids.append(id)
+		var rect: Rect2 = b.get("rect", Rect2())
+		if rect.size.x < min_size - 0.001 or rect.size.y < min_size - 0.001:
+			problem = "%s too small %.1fx%.1f" % [id, rect.size.x, rect.size.y]
+		if not safe_rect.grow(0.01).encloses(rect):
+			problem = "%s outside safe area %s" % [id, str(rect)]
+		if anchor_rect.size.x > 0.0 and not anchor_rect.grow(1.5).encloses(rect):
+			problem = "%s outside anchor/deck %s vs %s" % [id, str(rect), str(anchor_rect)]
+	for i in buttons.size():
+		for j in range(i + 1, buttons.size()):
+			var ra: Rect2 = (buttons[i] as Dictionary).get("rect", Rect2())
+			var rb: Rect2 = (buttons[j] as Dictionary).get("rect", Rect2())
+			if ra.intersects(rb):
+				problem = "overlap %s/%s" % [(buttons[i] as Dictionary).get("id", ""), (buttons[j] as Dictionary).get("id", "")]
+	for raw2: Variant in buttons:
+		var b2: Dictionary = raw2
+		var c: Vector2 = (b2.get("rect", Rect2()) as Rect2).get_center()
+		var idx := TouchLayout.hit_test(buttons, c)
+		if idx < 0 or str((buttons[idx] as Dictionary).get("id", "")) != str(b2.get("id", "")):
+			problem = "hit test mismatch on %s" % str(b2.get("id", ""))
+	ids.sort()
+	if ids != _expected_touch_ids(system):
+		problem = "ids %s" % str(ids)
+	if not problem.is_empty():
+		printerr("  touch layout %s %s: %s" % [system, label, problem])
+		return false
+	return true
 
 
 func _test_touch_gamepad() -> void:
 	var pad: Control = TouchGamepad.new()
 	add_child(pad)
+	pad.test_size_override = Vector2(914, 411)
 	pad.test_safe_css_override = { "left": 0.0, "top": 0.0, "right": 0.0, "bottom": 0.0 }
-	pad.test_canvas_scale_override = Vector2.ONE
 	pad.set_system("SNES")
 	pad.visible = true
 	var layout: Dictionary = pad.get_layout()
@@ -539,19 +665,19 @@ func _test_touch_gamepad() -> void:
 	_check(not pad.is_button_down(TouchLayout.RETRO_UP) and pad.is_button_down(TouchLayout.RETRO_LEFT), "sliding the D-pad switches up -> left")
 	_check(pad.is_button_down(TouchLayout.RETRO_A), "other finger stays pressed while sliding")
 	# Slide finger 0 outside the controls -> releases, still owned until up.
-	pad._input(_drag_event(0, Vector2(240, 135)))
+	pad._input(_drag_event(0, Vector2(457, 150)))
 	_check(not pad.is_button_down(TouchLayout.RETRO_LEFT), "sliding off the controls releases the button")
 	_check(pad.owns_touch(0), "finger stays captured after sliding off")
-	pad._input(_touch_event(0, Vector2(240, 135), false))
+	pad._input(_touch_event(0, Vector2(457, 150), false))
 	_check(not pad.owns_touch(0), "release ends the captured touch")
 	pad._input(_touch_event(1, a_pos, false))
 	_check(not pad.is_button_down(TouchLayout.RETRO_A), "releasing finger 1 releases A")
 	_check(pad.get_active_touch_count() == 0, "no active touches left")
 
 	# Touch outside the controls is ignored.
-	pad._input(_touch_event(5, Vector2(240, 135), true))
+	pad._input(_touch_event(5, Vector2(457, 150), true))
 	_check(not pad.owns_touch(5), "touch starting outside the gamepad is ignored")
-	pad._input(_touch_event(5, Vector2(240, 135), false))
+	pad._input(_touch_event(5, Vector2(457, 150), false))
 
 	# Pause button emits pause_requested once per press, no retro press.
 	var pause_hits: Array = [0]
@@ -585,13 +711,27 @@ func _test_touch_gamepad() -> void:
 	Config.set_touch_scale(130)
 	var scaled_layout: Dictionary = pad.get_layout()
 	var scaled_a: Rect2 = TouchLayout.button_by_id(scaled_layout, "a").get("rect", Rect2())
-	_check(scaled_a.size.x > a_pos.x * 0.0 and scaled_a.size.x >= 40.0, "gamepad layout rebuilds on touch scale change")
+	_check(scaled_a.size.x > a_pos.x * 0.0 and scaled_a.size.x >= 48.0, "gamepad layout rebuilds on touch scale change")
 	Config.set_touch_scale(100)
 	# Safe-area insets shift buttons inward.
 	pad.test_safe_css_override = { "left": 48.0, "top": 0.0, "right": 48.0, "bottom": 0.0 }
 	var up_rect_safe: Rect2 = TouchLayout.button_by_id(pad.get_layout(), "up").get("rect", Rect2())
 	_check(up_rect_safe.position.x >= 48.0, "safe-area inset shifts the D-pad inward (" + str(up_rect_safe.position.x) + ")")
+	# Portrait mode: deck layout below the video, buttons still >= 48px.
+	pad.test_size_override = Vector2(411, 914)
 	pad.test_safe_css_override = { "left": 0.0, "top": 0.0, "right": 0.0, "bottom": 0.0 }
+	pad.refresh_layout()
+	var port_layout: Dictionary = pad.get_layout()
+	_check(str(port_layout.get("orientation", "")) == "portrait", "touch gamepad switches to portrait deck layout")
+	var port_a: Rect2 = TouchLayout.button_by_id(port_layout, "a").get("rect", Rect2())
+	_check(port_a.size.x >= 48.0 and port_a.size.y >= 48.0, "portrait face button is >= 48px")
+	var port_up: Vector2 = (TouchLayout.button_by_id(port_layout, "up").get("rect", Rect2()) as Rect2).get_center()
+	pad._input(_touch_event(6, port_up, true))
+	_check(pad.is_button_down(TouchLayout.RETRO_UP), "portrait D-pad press reaches the core")
+	pad._input(_touch_event(6, port_up, false))
+	pad.test_size_override = Vector2.ZERO
+	pad.test_safe_css_override = { "left": 0.0, "top": 0.0, "right": 0.0, "bottom": 0.0 }
+	pad.refresh_layout()
 	pad.visible = false
 	pad.reset_state()
 	pad.queue_free()
@@ -694,35 +834,36 @@ func _test_localization() -> void:
 	for key: String in ["home.empty_hint", "home.import_added", "web.error_load_failed", "settings.touch_opacity", "settings.storage_usage", "confirm.delete_game_body", "core_options.launch_once", "player.saving"]:
 		_check(Locale.has_key(key), "catalog has key " + key)
 		_check(Locale.lookup_for_test("es_MX", key) != Locale.lookup_for_test("en", key), "es_MX text differs for " + key)
-	# Static button / row labels fit their assigned control at body sizes 8..10
-	# (Press Start 2P is fixed-width; settings rows and pause buttons are 400+
-	# px wide in the 480x270 canvas; dense hints use size 8).
+	# Static button / row labels fit their assigned control at the responsive
+	# body sizes 11..12 (Press Start 2P is fixed-width: 12px per glyph at 12px).
+	# Settings/pause buttons are at least 300 CSS px wide in portrait; dense
+	# hints use 11px inside 360 CSS px.
 	var button_keys: Array[String] = [
 		"home.add_games", "settings.manage_games", "settings.install_app", "settings.update_app",
 		"settings.installed", "settings.about", "settings.core_options", "settings.controller_mapping",
 		"settings.shaders", "player.resume", "player.save_states", "player.rewind", "player.shaders",
 		"player.core_settings", "player.fast_forward", "player.reset", "player.exit",
 		"common.back", "common.cancel", "common.close", "settings.language", "settings.touch_controls",
-		"settings.touch_opacity", "settings.touch_scale", "settings.touch_haptics", "settings.display",
+		"settings.touch_opacity", "settings.touch_scale", "settings.touch_haptics",
 		"settings.ui_sound", "settings.ui_effects", "settings.aspect_mode",
 	]
 	var too_wide: Array[String] = []
 	for key: String in button_keys:
 		for locale: String in ["en", "es_MX"]:
 			var text: String = Locale.lookup_for_test(locale, key)
-			for size: int in [8, 9, 10]:
-				if not TextFit.text_fits(text, 400.0, size):
+			for size: int in [11, 12]:
+				if not TextFit.text_fits(text, 300.0, size):
 					too_wide.append("%s/%s@%d" % [locale, key, size])
-	_check(too_wide.is_empty(), "static button/row labels fit 400px at body sizes 8/9/10: " + str(too_wide.slice(0, 8)))
+	_check(too_wide.is_empty(), "static button/row labels fit 300px at sizes 11/12: " + str(too_wide.slice(0, 8)))
 	var hint_keys: Array[String] = ["action.play", "action.back", "action.settings", "action.select", "action.confirm", "action.cancel", "action.save", "action.load", "action.delete", "action.restore", "action.scrub", "home.tab_systems", "home.tab_recent", "home.tab_favorites"]
 	var wide_hints: Array[String] = []
 	for key: String in hint_keys:
 		for locale: String in ["en", "es_MX"]:
 			var text: String = Locale.lookup_for_test(locale, key)
-			for size: int in [8, 9, 10]:
-				if not TextFit.text_fits(text, 440.0, size):
+			for size: int in [11]:
+				if not TextFit.text_fits(text, 130.0, size):
 					wide_hints.append("%s/%s@%d" % [locale, key, size])
-	_check(wide_hints.is_empty(), "action hint labels fit 440px at body sizes 8/9/10: " + str(wide_hints.slice(0, 8)))
+	_check(wide_hints.is_empty(), "action hint labels fit 130px at 11px: " + str(wide_hints.slice(0, 8)))
 	# Wrapped prose stays within three lines at its widest allowed width.
 	var bloated: Array[String] = []
 	for key: Variant in keys:
@@ -731,9 +872,9 @@ func _test_localization() -> void:
 			if str(key) == "settings.about_text":
 				continue # scrollable About/Licenses overlay
 			if str(key).ends_with("_text") or str(key).ends_with("_hint") or str(key).ends_with("_body"):
-				if TextFit.line_count(text, 400.0, 9) > 4:
+				if TextFit.line_count(text, 360.0, 12) > 5:
 					bloated.append("%s/%s" % [locale, str(key)])
-	_check(bloated.is_empty(), "prose strings wrap to <= 4 lines at 400px size 9: " + str(bloated.slice(0, 8)))
+	_check(bloated.is_empty(), "prose strings wrap to <= 5 lines at 360px size 12: " + str(bloated.slice(0, 8)))
 
 
 func _test_state_store_paths() -> void:

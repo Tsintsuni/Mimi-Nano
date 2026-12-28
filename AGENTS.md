@@ -1216,14 +1216,21 @@ spec above. They are authoritative over the earlier sections when they differ.
   shaders".
 
 ### Touch-first UI
-- `TouchLayout`: face buttons 44 px, pause 40 px, D-pad 40 px cells, shoulder
-  bars 92x40 scaled up to 130% capped to keep a 4 px gap, safe insets clamped
-  to 48 horizontal / 36 vertical canvas units, scale 80..130, opacity 30..100.
-  All coordinates are in the 480x270 logical canvas.
+- `TouchLayout` (`src/ui/models/touch_layout.gd`) + `PlayerLayout`
+  (`src/ui/models/player_layout.gd`): coordinates are UI logical units (CSS
+  pixels on web = the window size reported by the `Ui` autoload), not a
+  480x270 canvas. Portrait player: aspect-fit full-width video band at the
+  top (`PlayerLayout.video_rect`) and a touch deck below (`deck_rect`) with
+  shoulders/pause top row, D-pad left and A/B right (>= 64 px), Select/Start
+  wide bottom row. Landscape player: aspect-fit centered video; overlay
+  D-pad 64 px cells, A/B 74 px, MENU 96x48, shoulders 116x52, Select/Start
+  84x52/72x52 (compact browser landscape 817x327 keeps >= 44 px; full
+  landscape >= 48 px). Scale 80..130, opacity 30..100. `TouchGamepad` uses
+  `Ui` + `set_video_rect()`; tests override via `test_size_override`,
+  `test_safe_css_override`, `test_video_rect_override`, `refresh_layout()`.
 - `TouchGamepad` tracks fingers by index, slides D-pad/face presses, calls
   `MimiBridge.vibrate(8)` on each new press when `touch_haptics`, and emits
   `pause_requested` after updating state (so `Player` can pause synchronously).
-  Test hooks: `test_safe_css_override`, `test_canvas_scale_override`.
 - `PauseMenu` ignores item activations for 220 ms after opening
   (`OPEN_GUARD_MS`) so a touch release on MENU cannot trigger Resume.
 - `InputMode` ignores Godot's emulated mouse events from touch
@@ -1235,13 +1242,47 @@ spec above. They are authoritative over the earlier sections when they differ.
   focus row via `restore_state`; overlays/back are handled by `request_back()`.
 - `Player` uses the game title (from `Library.get_game_by_path`) as the
   gallery/shader label stem, falling back to the ROM stem.
-- Layout on phones: Godot's root viewport is logical (1280x720 base,
-  `canvas_items`/`expand`), so on a 3:1 browser page (~817x271 CSS,
-  dpr 1.75) the logical viewport is ~2170x720 and ScreenFit "pixel" picks the
-  crisp 2x canvas (960x540 logical = ~640x360 physical, 75% of page height).
-  In fullscreen/standalone or SCREEN SIZE = Fill/Stretch the UI uses more of
-  the screen. `fit_rect` + `getDebugState().viewport` let tests map canvas
-  coordinates to CSS pixels.
+- Responsive UI (`src/autoload/ui.gd` `Ui`): the UI SubViewport renders at
+  the fitted physical window resolution with `size_2d_override` equal to the
+  window CSS pixels (logical coords are CSS px, 1:1 with the page) and
+  `size_2d_override_stretch` true, positioned at the ScreenFit rect. `Ui`
+  exposes `size`, `insets` (safe-area from `MimiBridge.getJsMetrics()`),
+  `density`, `physical`, `safe_rect()`, `content_rect()`,
+  `is_portrait/is_landscape/is_short (<360 high)/is_narrow (<560 wide)` and
+  emits `changed`. `Config.display_mode` is always `"responsive"` (legacy
+  `pixel|fill|stretch` values sanitize to it); `Config.body_text_size`
+  defaults to 12 (11..13). Theme sizes: `FONT_SIZE=12`,
+  `SMALL_FONT_SIZE=11`, `TITLE_FONT_SIZE=16`, `BRAND_FONT_SIZE=18`,
+  `BUTTON_HEIGHT=48`, `ROW_HEIGHT=48` (`MimiThemeFactory.button_box()`
+  padding). Home: landscape header + systems row + horizontal game rail;
+  portrait 2-row header + 3-wide system window + paged 3-column cover grid
+  (9 games/page) and a large ADD GAMES button grounded in the empty state
+  (empty hint label height measured with `TextFit.required_height`,
+  `max_lines_visible=0`). Player: portrait video band + touch deck /
+  landscape video with overlay gamepad. Overlays are orientation-aware:
+  PauseMenu single column portrait and 2-column grid only on landscape height
+  < 480; Gallery 4-col landscape / 2x2 portrait; Rewind 5/3 cards; ShaderPanel
+  bottom sheet at 42% (portrait) / 40% (landscape) / 32% (compact) of the
+  window so the live game stays visible above it in landscape; CoreOptionsPanel
+  full safe area; VirtualKeyboard 10-col keys with 3-col portrait / 5-col
+  landscape specials and 44 px compact action rows; Settings/Controller/Core
+  lists with 48-52 px rows. Labels use manual wrapping through
+  `TextFit.wrap_text()`/`required_height()` instead of `autowrap_mode` inside
+  containers (avoiding inflated minimum heights); `ChoiceRow` minimum is
+  (64, 24) and wraps two lines on narrow screens. `MimiBridge.getJsMetrics()`
+  reports `screen_size` (never `screen`, which clashes with App's `screen`).
+  Debug state exposes `ui_size`, `ui_insets`, `ui_orientation`, `ui_density`,
+  `ui_root_scale`, plus screen rects: Home `tab_rects`, `system_rects`,
+  `game_rects`, `settings_rect`, `search_rect`, `install_rect`, `geom`,
+  `keyboard`, `library_empty`, `systems`, `install_visible`; Player
+  `video_rect`, `touchpad_buttons`, `pause_buttons`, `gallery_buttons`,
+  `gallery_slots`, `rewind_buttons`, `shader_buttons`, `core_options_buttons`,
+  `confirm_modal`; Settings `row_rects/scroll_rect/back_rect`;
+  ControllerSettings/CoreSettings rects. The `fit_rect` + `viewport` mapping
+  still exists for tests; on web the UI fills the window so it is normally
+  the identity. Installed WebAPK uses full height (411x817 CSS portrait,
+  914x411 landscape); browser Chrome toolbars reduce the page (411x761 /
+  817x327 CSS).
 
 ### Tests delivered
 - Headless: `tests/run_tests.gd` -> `tests/run_tests_case.gd` (run via
@@ -1299,3 +1340,85 @@ spec above. They are authoritative over the earlier sections when they differ.
   one per tick), which under-reports fast-forward speed.
 - `tests/e2e/phone_matrix.mjs` and `phone_shader.mjs` cover the real phone;
   `scripts/test_all.ps1 -Phone` runs the matrix after the desktop suites.
+
+### Responsive UI, orange icon, installed WebAPK, real 103-ROM library (2026-12-28)
+- **Responsive UI:** `src/autoload/ui.gd` (`Ui`) is the single window model:
+  logical units are CSS pixels (same as the window), with safe-area `insets`
+  from `MimiBridge.getJsMetrics()` (`screen_size`, never `screen`), `size`,
+  `density`, `physical`, `safe_rect()`, `content_rect()`, `is_portrait`,
+  `is_landscape`, `is_short` (< 360 high), `is_narrow` (< 560 wide) and a
+  `changed` signal. `App` renders the UI SubViewport at physical resolution
+  (`size_2d_override` = CSS px, stretch true) so there is no 480x270
+  letterbox. `Config.display_mode` is always `"responsive"` (legacy values
+  sanitize); `Config.body_text_size` defaults to 12 (11..13). Theme sizes:
+  FONT_SIZE 12, SMALL_FONT_SIZE 11, TITLE_FONT_SIZE 16, BRAND_FONT_SIZE 18,
+  BUTTON_HEIGHT 48, ROW_HEIGHT 48. Home: landscape header + all systems row +
+  horizontal game rail; portrait 2-row header + 3-wide system window + paged
+  3-column cover grid; empty hint height via `TextFit.required_height` with
+  `max_lines_visible=0`; INSTALL APP stays visible on an empty library too.
+  Player: `PlayerLayout` (portrait top video band + touch deck; landscape
+  aspect-fit video + overlay gamepad). Overlays responsive: pause 1-col
+  portrait / 2-col landscape height < 480; gallery 2x2/4-col; rewind 3/5
+  cards; ShaderPanel bottom sheet 42%/40%/32%; CoreOptionsPanel safe area;
+  keyboard 10-col keys (3-col portrait / 5-col landscape specials, 44 px
+  compact action rows); Settings/Controller/Core lists 48-52 px rows. Use
+  `TextFit.wrap_text()`/`required_height()` instead of `autowrap_mode` inside
+  containers; `ChoiceRow` minimum (64, 24) wraps two lines on narrow screens.
+  Debug state exposes `ui_size`, `ui_insets`, `ui_orientation`, `ui_density`,
+  `ui_root_scale` and per-screen rects (Home `tab_rects`, `system_rects`,
+  `game_rects`, `settings_rect`, `search_rect`, `install_rect`, `geom`,
+  `keyboard`; Player `video_rect`, `touchpad_buttons`, `pause_buttons`,
+  `gallery_buttons`, `gallery_slots`, `rewind_buttons`, `shader_buttons`,
+  `core_options_buttons`, `confirm_modal`; Settings `row_rects`, `scroll_rect`,
+  `back_rect`; Controller/CoreSettings rects).
+- **Orange icon:** `icon.svg` (root, orange checkerboard) is the single
+  source; `scripts/make_icons.py` rasterizes `icon.png` (256) and
+  `web/icons/icon_{144,180,192,512}.png` + `icon_maskable_512.png` from it.
+  `web/.gdignore` was removed so Godot re-imports icons. `post_export.mjs`
+  patches `index.html` (viewport-fit=cover, apple meta, dark color-scheme,
+  `<meta name="google" content="notranslate">`) and the manifest
+  (`id`/`scope` "./", `start_url` "./index.html", name/short_name Mimi Nano,
+  display standalone, orientation any, theme_color #ff8a2b,
+  background_color #12141c, icons curated to the four `icons/icon_*.png`
+  files — never Godot's `index.*.png`).
+- **Phone tooling:** `phone_lib.mjs` `uiDump()` removes `/sdcard/ui.xml`
+  before dumping and retries (avoids stale launcher nodes) and XML-unescapes
+  `&amp;` etc.; `connectPhone()` foregrounds Chrome Main (not the WebAPK
+  host), prefers the matching tab with `__mimiTest`, and `MIMI_PHONE_URL`
+  selects origin. Launcher icons are found by scanning home pages after HOME
+  (Mimi icon on page 1 of the moto launcher). Installed PWA tests inject a
+  `window.__mimiTest` shim built only from production bridge APIs
+  (`getDebugState`, `getJsMetrics`, `listRoms`, `__mimiSessionSnapshot`).
+  Multiple WebAPKs can exist (`org.chromium.webapk.a53530f70f21586cc_v2` is
+  Mimi's newest; find it by scanning APK bytes for "Mimi Nano" + newest
+  `lastUpdateTime`).
+- **DocumentsUI picker:** real zips live under
+  `/sdcard/Download/MimiNano/roms/<Folder>/` and MediaStore-scanned. Rows
+  scrolled under the translucent bars are still reported by uiautomator but
+  not tappable: only y 395..1282 rows count, and the list is scrolled with
+  slow short drags (~4 rows, duration 1400 ms) so no row is skipped by fling
+  momentum. Multi-select long-press + taps + `Seleccionar` works for folders;
+  `phone_import_roms.mjs` falls back to deterministic single-file taps when
+  <= 12 titles remain (selecting 5 rows occasionally lost one tap).
+- **Installed PWA verification:** `phone_installed.mjs` (44/44) launches the
+  WebAPK from the home-screen icon (standalone 411x817 portrait; landscape
+  817x383 because system bars take width/height), verifies orange icon/
+  manifest/cache (26 precache entries, cache key
+  `Mimi Nano-sw-cache-1798496940|2521467`), shared 103-title library, touch
+  play/pause/rotation/exit, then enables airplane mode, force-stops Chrome +
+  WebAPK, relaunches from the home-screen icon and plays a GBA title offline
+  (frames + audio + pause + landscape + exit), restoring network afterwards.
+  A temporary HTTPS tunnel (tunnelmole) exposed only `build/web`; it never
+  served ROMs (build/web has 0 ROM/archive files).
+- **Verification (2026-12-28):** headless `run_tests` 302; desktop suites
+  `pwa_smoke` 31/31, `slice_gb` 26/26, `library_flow` 46/46, `touch_flow`
+  26/26, `android_polish` 34/34, `error_flows` 16/16, `stress` 10/10,
+  `media_settings` 11/11, `responsive_flow` 79/79 (new), `core_matrix` 76/76;
+  real phone `phone_matrix` 149/149 (responsive UI; 59.7-60.1 worker fps,
+  55.0-55.9 presented, 0 drops), `phone_responsive` 34/34, `phone_shader`
+  12/12 landscape + 12/12 portrait, `phone_import_roms` 103/103 on HTTPS
+  origin (Game Boy 32, NES 10, SNES 22, GBA 39), `phone_roms` 103/103 unique
+  titles launched (8/8), `phone_installed` 44/44. Final export `index.pck`
+  574,224 B, `index.wasm` 32,012,415 B, `index.html` 5,978 B, SW cache key
+  above. Desktop captures refreshed (45 PNG en/es_MX) and phone screenshots
+  under `build/screenshots/phone/`.

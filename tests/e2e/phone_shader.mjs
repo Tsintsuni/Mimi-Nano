@@ -20,19 +20,38 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { Checks } from "./lib.mjs";
 import {
-	projectRoot, connectPhone, waitPhone, sleep, evalSnap, canvasTap, phoneScreenshot,
-	dismissPermissionDialogs, ensureLandscape, restoreAutoRotation, decodePng, freshLoadPhone
+	projectRoot, connectPhone, waitPhone, sleep, evalSnap, tapRect, phoneScreenshot,
+	dismissPermissionDialogs, ensureLandscape, restoreAutoRotation, decodePng, freshLoadPhone, findRect, adb
 } from "./phone_lib.mjs";
 
 const PERF_MS = Number(process.env.MIMI_PHONE_PERF_MS || 30000);
+const ORIENTATION = process.env.MIMI_PHONE_ORIENTATION || "landscape";
 const shotDir = path.join(projectRoot, "build", "screenshots", "phone");
 const reportPath = path.join(shotDir, "phone_report.json");
-const STRIP = { x0: 620, y0: 220, x1: 980, y1: 338 };
-const GB_PAUSE_ROWS = { resume: 27, shaders: 107 };
+let STRIP = null;
 const SCALER_ORDER = ["none", "nearest", "bilinear", "sharp_bilinear", "scale2x", "scale4x", "omniscale"];
 
-function centerOf(rect) { return { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 }; }
 function findButton(snap, id) { return (snap.ui.touchpad_buttons || []).find((b) => b.id === id); }
+
+// Compute a physical-pixel strip inside the visible game video above the
+// in-game shader sheet (landscape: top 40% stays visible; portrait: video band
+// above the bottom sheet). Uses the responsive video_rect and screenshot size.
+function computeStrip(snap, png) {
+	const ui = snap.ui_size || [innerWidth, innerHeight];
+	const v = snap.video_rect;
+	const sx = png.width / ui[0];
+	const sy = png.height / ui[1];
+	const sheetTop = ui[1] * (snap.ui_orientation === "portrait" ? 0.42 : 0.40);
+	const top = v.y + v.h * 0.06;
+	const bottom = Math.min(v.y + v.h * 0.90, sheetTop - 12);
+	STRIP = {
+		x0: Math.round((v.x + v.w * 0.28) * sx),
+		x1: Math.round((v.x + v.w * 0.72) * sx),
+		y0: Math.round(top * sy),
+		y1: Math.round(bottom * sy)
+	};
+	return STRIP;
+}
 
 async function key(page, k, waitMs = 160) {
 	await page.keyboard.press(k);
@@ -105,66 +124,86 @@ async function addEffectsTo(page, effectCount) {
 	return await shaderState(page);
 }
 
-function stripHash(png) {
+function stripHash(png, strip) {
 	const { width, height, rgba } = png;
 	const h = crypto.createHash("sha256");
-	for (let y = STRIP.y0; y < STRIP.y1; y++) {
-		const rowStart = (y * width + STRIP.x0) * 4;
-		const rowEnd = (y * width + STRIP.x1) * 4;
+	for (let y = strip.y0; y < strip.y1; y++) {
+		const rowStart = (y * width + strip.x0) * 4;
+		const rowEnd = (y * width + strip.x1) * 4;
 		h.update(rgba.subarray(rowStart, rowEnd));
 	}
-	return { hash: h.digest("hex").slice(0, 16), width, height };
+	return { hash: h.digest("hex").slice(0, 16), width, height, strip };
 }
 
-async function captureStrip(file) {
+async function captureStrip(file, snap) {
 	phoneScreenshot(file);
 	const png = decodePng(fs.readFileSync(file));
-	return stripHash(png);
+	if (!STRIP) computeStrip(snap, png);
+	return stripHash(png, STRIP);
+}
+
+function setOrientation(name) {
+	adb(["shell", "settings", "put", "system", "accelerometer_rotation", "0"]);
+	adb(["shell", "settings", "put", "system", "user_rotation", name === "portrait" ? "0" : "1"]);
 }
 
 async function launchGameBoy(page, cdp) {
 	let s = await evalSnap(page);
 	if (!s || s.screen !== "home") throw new Error("not on home before launch (screen=" + (s && s.screen) + ")");
 	if (!s.ui || s.ui.tab !== 0) {
-		await canvasTap(page, cdp, 160, 11, 60);
-		await waitPhone(page, (x) => x.ui && x.ui.tab === 0, 6000, "SYSTEMS tab");
+		await tapRect(page, cdp, s.ui.tab_rects[0], 70);
+		await sleep(450);
 	}
 	for (let i = 0; i < 6; i++) {
 		s = await evalSnap(page);
 		if (s.ui && s.ui.system_name === "Game Boy") break;
-		await canvasTap(page, cdp, 336, 53, 60);
-		await sleep(450);
+		const idx = (s.ui.systems || []).indexOf("Game Boy");
+		const card = findRect(s.ui.system_rects, (r) => r.index === idx) || (s.ui.system_rects || [])[0];
+		await tapRect(page, cdp, card, 70);
+		await sleep(500);
 	}
-	await sleep(300);
-	await canvasTap(page, cdp, 240, 144, 60);
+	await sleep(350);
+	s = await evalSnap(page);
+	const game = findRect(s.ui.game_rects, (r) => r.selected) || (s.ui.game_rects || [])[0];
+	await tapRect(page, cdp, game, 70);
 	await waitPhone(page, (x) => x.screen === "player" && x.startup_state === 1 && x.frames_presented >= 20 && x.ui && x.ui.touchpad_visible === true, 45000, "GB running");
 	await sleep(700);
 }
 
 async function pauseByTouch(page, cdp) {
 	const s = await evalSnap(page);
-	const c = centerOf(findButton(s, "pause"));
-	await canvasTap(page, cdp, c.x, c.y, 70);
-	await waitPhone(page, (x) => x.panel === "pause" && x.paused === true, 6000, "pause");
+	const c = findButton(s, "pause");
+	await tapRect(page, cdp, c, 70);
+	const paused = await waitPhone(page, (x) => x.panel === "pause" && x.paused === true && x.ui && x.ui.pause_buttons && x.ui.pause_buttons.length === 8, 6000, "pause");
 	await sleep(350);
+	return paused;
+}
+
+async function tapPause(page, cdp, id) {
+	const s = await evalSnap(page);
+	const btn = findRect(s.ui.pause_buttons, (b) => b.id === id);
+	if (!btn) throw new Error("pause button missing: " + id);
+	await tapRect(page, cdp, btn, 70);
 }
 
 async function openShaderPanel(page, cdp) {
 	await pauseByTouch(page, cdp);
-	await canvasTap(page, cdp, 240, GB_PAUSE_ROWS.shaders, 60);
-	await waitPhone(page, (x) => x.panel === "shaders", 8000, "in-game ShaderPanel");
+	await tapPause(page, cdp, "shaders");
+	await waitPhone(page, (x) => x.panel === "shaders" && x.ui && x.ui.shader_buttons && x.ui.shader_buttons.length === 2, 8000, "in-game ShaderPanel");
 	await sleep(900);
 	await focusRow(page, 0);
 }
 
 async function exitToHome(page, cdp) {
-	const s = await evalSnap(page);
+	let s = await evalSnap(page);
 	if (s.screen === "home") return;
-	const btn = findButton(s, "pause");
-	if (btn) { const c = centerOf(btn); await canvasTap(page, cdp, c.x, c.y, 70); }
-	await waitPhone(page, (x) => x.panel === "pause", 6000, "pause to exit").catch(() => {});
-	await sleep(350);
-	await canvasTap(page, cdp, 240, 204, 60); // Salir / Exit
+	if (!(s.panel === "pause" && s.paused === true) && s.ui && s.ui.touchpad_visible) {
+		const btn = findButton(s, "pause");
+		if (btn) await tapRect(page, cdp, btn, 70);
+		await waitPhone(page, (x) => x.panel === "pause" && x.paused === true, 6000, "pause to exit");
+		await sleep(380);
+	}
+	await tapPause(page, cdp, "exit");
 	await waitPhone(page, (x) => x.screen === "home" && x.has_session === false, 10000, "home");
 	await sleep(600);
 }
@@ -176,11 +215,17 @@ async function main() {
 	const { browser, page, cdp } = await connectPhone();
 	try {
 		dismissPermissionDialogs();
-		ensureLandscape();
-		await sleep(1500);
+		if (ORIENTATION === "portrait") {
+			setOrientation("portrait");
+			await sleep(1800);
+		} else {
+			ensureLandscape();
+			await sleep(1500);
+		}
 		// Load the current build/web export (fresh service worker + caches).
 		await freshLoadPhone(page, "http://localhost:8060/?mimi_test=1&mimi_debug=1");
-		await waitPhone(page, (s) => s.screen === "home", 90000, "home after fresh build load");
+		let homeSnap = await waitPhone(page, (s) => s.screen === "home" && s.ui && s.ui.tab_rects, 90000, "home after fresh build load");
+		checks.ok(homeSnap.ui_orientation === ORIENTATION, "phone orientation is " + ORIENTATION + " (" + JSON.stringify(homeSnap.ui_size) + ")");
 		await sleep(700);
 
 		// ---- launch GB, open the in-game shader sheet ----------------------
@@ -188,21 +233,22 @@ async function main() {
 		await openShaderPanel(page, cdp);
 		await cycleScalerTo(page, "none");
 		await sleep(600);
-		const A = await captureStrip(path.join(shotDir, "shader_none_strip.png"));
+		let sNow = await evalSnap(page);
+		const A = await captureStrip(path.join(shotDir, "shader_none_strip.png"), sNow);
 		phoneScreenshot(path.join(shotDir, "shader_none_sheet.png"));
 		await cycleScalerTo(page, "scale4x");
 		await sleep(700);
-		const B0 = await captureStrip(path.join(shotDir, "shader_scale4x_strip.png"));
+		const B0 = await captureStrip(path.join(shotDir, "shader_scale4x_strip.png"), sNow);
 		const stacked = await addEffectsTo(page, 3);
 		checks.ok(stacked.scaler === "scale4x" && stacked.effects === 3, "panel applies Scale4x + 3 effects (scaler=" + stacked.scaler + ", effects=" + stacked.effects + ")");
 		await sleep(900);
-		const B = await captureStrip(path.join(shotDir, "shader_stack_strip.png"));
+		const B = await captureStrip(path.join(shotDir, "shader_stack_strip.png"), sNow);
 		phoneScreenshot(path.join(shotDir, "shader_stack_sheet.png"));
 		report.shader_stack = {
-			scaler: "scale4x", effects: ["sharpen", "crt", "lcd"],
+			orientation: ORIENTATION, scaler: "scale4x", effects: ["sharpen", "crt", "lcd"],
 			strip: STRIP, hashes: { none: A.hash, scale4x: B0.hash, full_stack: B.hash }
 		};
-		console.log("  strip hashes:", JSON.stringify(report.shader_stack.hashes));
+		console.log("  strip hashes:", JSON.stringify(report.shader_stack.hashes), "strip", JSON.stringify(STRIP));
 		checks.ok(A.hash !== B.hash, "full shader stack changes the visible paused game pixels on the phone GPU");
 		checks.ok(A.hash !== B0.hash, "Scale4x scaler alone changes the visible paused game pixels");
 		checks.ok(B0.hash !== B.hash, "Sharpen + CRT + LCD effects visibly change the frame on top of Scale4x");
@@ -210,7 +256,7 @@ async function main() {
 		// original unshaded capture exactly.
 		await cycleScalerTo(page, "none");
 		await sleep(700);
-		const C = await captureStrip(path.join(shotDir, "shader_reset_strip.png"));
+		const C = await captureStrip(path.join(shotDir, "shader_reset_strip.png"), sNow);
 		phoneScreenshot(path.join(shotDir, "shader_reset_sheet.png"));
 		report.shader_stack.hashes.reset_same_frame = C.hash;
 		checks.ok(C.hash === A.hash, "switching back to No shaders restores the exact unshaded paused frame");
@@ -219,14 +265,14 @@ async function main() {
 		await cycleScalerTo(page, "scale4x");
 		await addEffectsTo(page, 3);
 		await sleep(900);
-		const D = await captureStrip(path.join(shotDir, "shader_reapplied_strip.png"));
+		const D = await captureStrip(path.join(shotDir, "shader_reapplied_strip.png"), sNow);
 		report.shader_stack.hashes.reapplied = D.hash;
 		checks.ok(D.hash === B.hash, "re-applying the stack reproduces the same shaded frame");
 
 		await key(page, "Escape");
 		await waitPhone(page, (s) => s.panel === "pause", 6000, "back to pause from shaders");
-		await sleep(350);
-		await canvasTap(page, cdp, 240, GB_PAUSE_ROWS.resume, 60);
+		await sleep(380);
+		await tapPause(page, cdp, "resume");
 		await waitPhone(page, (s) => s.paused === false && s.panel === "", 6000, "resume with stack");
 		await sleep(800);
 		phoneScreenshot(path.join(shotDir, "shader_stack_play.png"));
@@ -274,13 +320,12 @@ async function main() {
 		phoneScreenshot(path.join(shotDir, "shader_final_reset_sheet.png"));
 		await key(page, "Escape");
 		await waitPhone(page, (s) => s.panel === "pause", 6000, "back to pause after reset");
-		await sleep(350);
-		await canvasTap(page, cdp, 240, GB_PAUSE_ROWS.resume, 60);
+		await sleep(380);
+		await tapPause(page, cdp, "resume");
 		await waitPhone(page, (s) => s.paused === false && s.panel === "", 6000, "resume after reset");
 		await sleep(600);
 		await pauseByTouch(page, cdp);
-		await sleep(350);
-		await canvasTap(page, cdp, 240, 204, 60);
+		await tapPause(page, cdp, "exit");
 		await waitPhone(page, (s) => s.screen === "home" && s.has_session === false, 10000, "home after shader test");
 		checks.ok((await evalSnap(page)).screen === "home", "returned Home with the shader profile reset to No shaders");
 

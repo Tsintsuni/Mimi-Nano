@@ -2,6 +2,8 @@
 
 ## In-game pause menu overlay. Focusable buttons make every action reachable
 ## with a gamepad, keyboard or touch; Start/B are handled by the player root.
+## Responsive: one column of full-width buttons in portrait, a 2x4 grid of
+## large buttons in landscape; the panel fills the safe area.
 
 signal resume_requested
 signal gallery_requested
@@ -31,6 +33,8 @@ const HINT_ACTIONS := [
 ]
 
 var _panel: PanelContainer
+var _column: VBoxContainer
+var _grid: GridContainer
 var _header: Label
 var _message_label: Label
 var _hints: Label
@@ -58,7 +62,9 @@ func _init() -> void:
 
 func _ready() -> void:
 	Locale.locale_changed.connect(_on_locale_changed)
+	Ui.changed.connect(_apply_layout)
 	_on_locale_changed()
+	_apply_layout()
 
 
 func open() -> void:
@@ -70,6 +76,7 @@ func open() -> void:
 		_message_key = "player.some_unsupported"
 	_refresh_button_texts()
 	_refresh_message()
+	_apply_layout()
 	visible = true
 	if not _buttons.is_empty():
 		_buttons[0].grab_focus()
@@ -123,9 +130,8 @@ func set_fast_forward(enabled: bool) -> void:
 	_refresh_button_texts()
 
 
-func set_body_text_size(size: int) -> void:
-	if _message_label != null:
-		MimiThemeFactory.style_body(_message_label, size)
+func set_body_text_size(_size: int) -> void:
+	_refresh_button_texts()
 
 
 func _set_action_disabled(id: String, disabled: bool) -> void:
@@ -144,6 +150,7 @@ func set_message_key(key: String, args: Array = []) -> void:
 	_message_key = key
 	_message_args = args
 	_refresh_message()
+	_apply_layout()
 
 
 func _build() -> void:
@@ -157,43 +164,101 @@ func _build() -> void:
 
 	_panel = PanelContainer.new()
 	_panel.name = "Panel"
-	_panel.position = Vector2(16, 2)
-	_panel.size = Vector2(448, 240)
 	add_child(_panel)
 
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 1)
-	_panel.add_child(column)
+	_column = VBoxContainer.new()
+	_column.add_theme_constant_override("separation", 6)
+	_panel.add_child(_column)
 
 	_header = Label.new()
 	_header.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_header.add_theme_color_override("font_color", MimiPalette.ACCENT)
-	column.add_child(_header)
+	MimiThemeFactory.style_title(_header, MimiThemeFactory.TITLE_FONT_SIZE)
+	_column.add_child(_header)
+
+	_grid = GridContainer.new()
+	_grid.columns = 1
+	_grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_grid.add_theme_constant_override("h_separation", 6)
+	_grid.add_theme_constant_override("v_separation", 6)
+	_column.add_child(_grid)
 
 	for item: Dictionary in BUTTON_ACTIONS:
 		var button := Button.new()
-		button.custom_minimum_size = Vector2(0, 16)
+		button.custom_minimum_size = Vector2(0, MimiThemeFactory.BUTTON_HEIGHT)
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		button.clip_text = true
 		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		button.pressed.connect(_on_item_pressed.bind(str(item["id"])))
 		SfxFeedback.attach(button, "accept")
-		column.add_child(button)
+		_grid.add_child(button)
 		_buttons.append(button)
 
 	_message_label = Label.new()
 	_message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_message_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_message_label.add_theme_color_override("font_color", MimiPalette.MIST)
-	MimiThemeFactory.style_body(_message_label, Config.get_body_text_size())
-	_message_label.custom_minimum_size = Vector2(0, 20)
-	column.add_child(_message_label)
+	_message_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	MimiThemeFactory.style_body(_message_label, MimiThemeFactory.SMALL_FONT_SIZE)
+	column_add_message()
 
 	_hints = ActionHints.new()
-	_hints.position = Vector2(0, 244)
-	_hints.size = Vector2(480, 22)
 	_hints.set_actions(HINT_ACTIONS)
-	add_child(_hints)
+	_hints.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
+	_column.add_child(_hints)
+
+
+func column_add_message() -> void:
+	_column.add_child(_message_label)
+
+
+## Responsive panel + button grid. Portrait: one column of full-width buttons;
+## landscape: 2x4 grid. The panel fills the safe area (capped width).
+func _apply_layout() -> void:
+	if _panel == null:
+		return
+	var content := Ui.content_rect(10.0)
+	var portrait := Ui.is_portrait()
+	var compact := Ui.is_short() and not portrait
+	var panel_w := content.size.x if portrait else minf(content.size.x, 720.0)
+	var panel_h := content.size.y
+	_panel.position = Vector2(content.position.x + (content.size.x - panel_w) * 0.5, content.position.y)
+	_panel.size = Vector2(panel_w, panel_h)
+	# Single column keeps linear D-pad/keyboard order on tall windows; short
+	# landscape (phone 411px high) uses a 2x4 grid so every button stays >= 48.
+	var two_columns := (not portrait) and Ui.size.y < 480.0
+	_grid.columns = 2 if two_columns else 1
+	_grid.add_theme_constant_override("v_separation", 4 if compact else 6)
+	_grid.add_theme_constant_override("h_separation", 4 if compact else 6)
+	_column.add_theme_constant_override("separation", 3 if compact else 6)
+	_hints.visible = not compact and not Ui.is_narrow()
+	# Keep the message label only when there is text; it lives inside the
+	# column so the grid takes the remaining height.
+	_message_label.visible = not _message_label.text.is_empty()
+	var font_size := MimiThemeFactory.FONT_SIZE
+	# Shrink button copy only if the widest localized label cannot fit its cell.
+	var cols := _grid.columns
+	var cell_w := (panel_w - 24.0 - float(cols - 1) * 6.0) / float(cols)
+	# Keep the longest pause labels readable at body size on phones: in the 2x4
+	# grid the cell is about 340-440px, enough for "Avance rápido: Activado".
+	for index in _buttons.size():
+		var button := _buttons[index]
+		button.add_theme_font_size_override("font_size", font_size)
+		button.custom_minimum_size = Vector2(0, 44.0 if compact else MimiThemeFactory.BUTTON_HEIGHT)
+	var label_width := 0.0
+	for index in _buttons.size():
+		var t := _buttons[index].text
+		label_width = maxf(label_width, float(t.length()) * float(font_size))
+	if label_width > cell_w - 14.0:
+		font_size = MimiThemeFactory.SMALL_FONT_SIZE
+		for index in _buttons.size():
+			_buttons[index].add_theme_font_size_override("font_size", font_size)
+	if label_width > cell_w - 14.0 and font_size > 10:
+		font_size = 10
+		for index in _buttons.size():
+			_buttons[index].add_theme_font_size_override("font_size", font_size)
 
 
 func _on_item_pressed(id: String) -> void:
@@ -233,17 +298,23 @@ func _refresh_button_texts() -> void:
 		elif _disabled_ids.has(id):
 			base_text += Locale.t("player.unsupported_suffix")
 		_buttons[index].text = base_text
+	if _panel != null:
+		_apply_layout()
 
 
 func _refresh_message() -> void:
 	if _message_label == null:
 		return
 	_message_label.text = "" if _message_key.is_empty() else Locale.t(_message_key, _message_args)
+	if _message_label != null and _message_label.is_inside_tree():
+		_message_label.visible = not _message_label.text.is_empty()
 
 
 func _on_locale_changed() -> void:
 	_refresh_button_texts()
 	_refresh_message()
+	if _panel != null and _panel.is_inside_tree():
+		_apply_layout()
 
 
 func get_ui_state() -> Dictionary:

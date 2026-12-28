@@ -126,6 +126,66 @@ export async function waitForSnapshot(page, predicate, timeout = 30000, label = 
 	throw new Error("Timed out waiting for " + label + "; last snapshot: " + JSON.stringify(last));
 }
 
+// --- responsive UI geometry helpers -----------------------------------------
+// Debug rects are in UI logical units (CSS px on the web). Map them to page
+// CSS coordinates through the Godot canvas bounding rect so tests work at any
+// window size, DPR or orientation.
+
+export async function uiPoint(page, x, y) {
+	return page.evaluate(([lx, ly]) => {
+		const cv = document.querySelector("canvas");
+		const r = cv ? cv.getBoundingClientRect() : { left: 0, top: 0, width: innerWidth, height: innerHeight };
+		let st = null;
+		try { st = window.__mimiTest && window.__mimiTest.snapshot ? window.__mimiTest.snapshot() : null; } catch (err) { st = null; }
+		const size = (st && Array.isArray(st.ui_size)) ? st.ui_size : [innerWidth, innerHeight];
+		return {
+			x: r.left + lx * (r.width / Math.max(1, size[0])),
+			y: r.top + ly * (r.height / Math.max(1, size[1])),
+			left: r.left, top: r.top, width: r.width, height: r.height, ui: size
+		};
+	}, [x, y]);
+}
+
+export function rectCenter(rect) {
+	return { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 };
+}
+
+export async function clickUiRect(page, rect, holdMs = 120) {
+	const c = rectCenter(rect);
+	const p = await uiPoint(page, c.x, c.y);
+	await page.mouse.move(p.x, p.y);
+	await sleep(70);
+	await page.mouse.down();
+	await sleep(holdMs);
+	await page.mouse.up();
+}
+
+export async function tapUiRect(page, rect) {
+	const c = rectCenter(rect);
+	const p = await uiPoint(page, c.x, c.y);
+	await page.touchscreen.tap(p.x, p.y);
+}
+
+export async function uiTapPoint(page, x, y, holdMs = 70) {
+	const p = await uiPoint(page, x, y);
+	const cdp = page.__uiCdp || (page.__uiCdp = await page.context().newCDPSession(page));
+	await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: Math.round(p.x), y: Math.round(p.y), id: 1 }] });
+	await sleep(holdMs);
+	await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+
+export async function waitForRect(page, pick, timeout = 15000, label = "rect") {
+	const deadline = Date.now() + timeout;
+	let last = null;
+	while (Date.now() < deadline) {
+		last = await snapshot(page);
+		const rect = last ? pick(last) : null;
+		if (rect && rect.w > 0 && rect.h > 0) return { snap: last, rect };
+		await sleep(150);
+	}
+	throw new Error("Timed out waiting for " + label + "; last snapshot: " + JSON.stringify(last).slice(0, 500));
+}
+
 // --- tiny test harness ------------------------------------------------------
 
 export class Checks {

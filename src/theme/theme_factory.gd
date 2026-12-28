@@ -5,10 +5,17 @@ extends RefCounted
 ## bundled Press Start 2P pixel font for every frontend text role.
 
 const FONT_PATH := "res://assets/fonts/PressStart2P-Regular.ttf"
-const FONT_SIZE := 9
-const SMALL_FONT_SIZE := 8
-const TITLE_FONT_SIZE := 11
-const BODY_FONT_SIZE := 9
+# Responsive sizes in UI logical units (CSS px on the web). Press Start 2P is
+# fixed-width (1em per glyph), so 12px body text stays readable on a phone and
+# still fits the longest localized labels inside a 411px-wide portrait screen.
+const FONT_SIZE := 12
+const SMALL_FONT_SIZE := 11
+const TITLE_FONT_SIZE := 16
+const BODY_FONT_SIZE := 12
+const BRAND_FONT_SIZE := 18
+const CARD_FONT_SIZE := 12
+const BUTTON_HEIGHT := 48.0
+const ROW_HEIGHT := 48.0
 
 static var _font: FontFile
 
@@ -60,20 +67,21 @@ static func build() -> Theme:
 	theme.set_stylebox("panel", "PanelContainer", panel)
 	theme.set_stylebox("panel", "Panel", panel)
 
-	var normal := flat_box(MimiPalette.SLATE, MimiPalette.STEEL, 1, 1)
-	var hover := flat_box(MimiPalette.STEEL, MimiPalette.MIST, 1, 1)
-	var pressed := flat_box(MimiPalette.ACCENT, MimiPalette.WHITE, 1, 1)
-	var focus := flat_box(MimiPalette.DEEP, MimiPalette.ACCENT, 2, 1)
+	var normal := button_box(MimiPalette.SLATE, MimiPalette.STEEL, 1)
+	var hover := button_box(MimiPalette.STEEL, MimiPalette.MIST, 1)
+	var pressed := button_box(MimiPalette.ACCENT, MimiPalette.WHITE, 1)
+	var focus := button_box(MimiPalette.DEEP, MimiPalette.ACCENT, 2)
 	theme.set_stylebox("normal", "Button", normal)
 	theme.set_stylebox("hover", "Button", hover)
 	theme.set_stylebox("pressed", "Button", pressed)
 	theme.set_stylebox("focus", "Button", focus)
+	theme.set_stylebox("disabled", "Button", button_box(MimiPalette.INK, MimiPalette.SLATE, 1))
 	theme.set_color("font_color", "Button", MimiPalette.PAPER)
 	theme.set_color("font_hover_color", "Button", MimiPalette.WHITE)
 	theme.set_color("font_pressed_color", "Button", MimiPalette.INK)
 	theme.set_color("font_focus_color", "Button", MimiPalette.WHITE)
-	theme.set_stylebox("disabled", "Button", flat_box(MimiPalette.INK, MimiPalette.SLATE, 1, 1))
 	theme.set_color("font_disabled_color", "Button", MimiPalette.STEEL)
+	theme.set_font_size("font_size", "Button", FONT_SIZE)
 
 	theme.set_stylebox("background", "ProgressBar", flat_box(MimiPalette.INK, MimiPalette.SLATE, 1))
 	theme.set_stylebox("fill", "ProgressBar", flat_box(MimiPalette.ACCENT, MimiPalette.ACCENT, 0))
@@ -106,6 +114,17 @@ static func flat_box(background: Color, border: Color, border_width: int, conten
 	style.border_color = border
 	style.set_border_width_all(border_width)
 	style.set_content_margin_all(content_margin)
+	return style
+
+
+## Button stylebox with comfortable horizontal/vertical label padding so
+## touch-sized buttons never press the label against the border.
+static func button_box(background: Color, border: Color, border_width: int, pad_x: float = 10.0, pad_y: float = 6.0) -> StyleBoxFlat:
+	var style := flat_box(background, border, border_width, 0)
+	style.content_margin_left = pad_x
+	style.content_margin_right = pad_x
+	style.content_margin_top = pad_y
+	style.content_margin_bottom = pad_y
 	return style
 
 

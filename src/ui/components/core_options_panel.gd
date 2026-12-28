@@ -11,9 +11,9 @@ const ChoiceRow = preload("res://src/ui/components/choice_row.gd")
 const OptionRow = preload("res://src/ui/components/option_row.gd")
 const ActionHints = preload("res://src/ui/components/action_hints.gd")
 const SfxFeedback = preload("res://src/ui/components/sfx_feedback.gd")
+const TextFit = preload("res://src/ui/models/text_fit.gd")
 
-const ROW_HEIGHT := 18
-const OPTION_LABEL_WIDTH := 464
+const ROW_HEIGHT := 52
 
 var _return_focus: Control
 var _live_host: WebHost
@@ -25,6 +25,8 @@ var _values: Dictionary = {}
 var _category_key := "__all__"
 var _rows: Array = []
 
+var _panel: PanelContainer
+var _column: VBoxContainer
 var _title_label: Label
 var _core_label: Label
 var _category_row: Button
@@ -33,6 +35,7 @@ var _list: VBoxContainer
 var _info_scroll: ScrollContainer
 var _info_label: Label
 var _note_label: Label
+var _actions_grid: GridContainer
 var _reset_button: Button
 var _close_button: Button
 var _hints: Label
@@ -47,6 +50,8 @@ func _init() -> void:
 
 func _ready() -> void:
 	Locale.locale_changed.connect(_on_locale_changed)
+	Ui.changed.connect(_apply_layout)
+	_apply_layout()
 
 
 func _build() -> void:
@@ -58,39 +63,39 @@ func _build() -> void:
 	dim.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(dim)
 
-	var panel := PanelContainer.new()
-	panel.position = Vector2(4, 4)
-	panel.size = Vector2(472, 262)
-	add_child(panel)
+	_panel = PanelContainer.new()
+	add_child(_panel)
 
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 3)
-	panel.add_child(column)
+	_column = VBoxContainer.new()
+	_column.add_theme_constant_override("separation", 6)
+	_panel.add_child(_column)
 
 	var header := HBoxContainer.new()
-	header.add_theme_constant_override("separation", 4)
+	header.add_theme_constant_override("separation", 8)
 	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	column.add_child(header)
+	_column.add_child(header)
 
 	_title_label = Label.new()
 	_title_label.add_theme_color_override("font_color", MimiPalette.ACCENT)
 	_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header.add_child(_title_label)
-	MimiThemeFactory.style_title(_title_label)
+	MimiThemeFactory.style_title(_title_label, MimiThemeFactory.TITLE_FONT_SIZE)
 
 	_core_label = Label.new()
 	_core_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_core_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_core_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_core_label.clip_text = true
 	_core_label.add_theme_color_override("font_color", MimiPalette.MIST)
+	_core_label.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
 	_core_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header.add_child(_core_label)
 
 	_category_row = ChoiceRow.new()
-	_category_row.custom_minimum_size = Vector2(0, 20)
+	_category_row.custom_minimum_size = Vector2(0, 52)
 	_category_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_category_row.selection_changed.connect(_on_category_changed)
-	column.add_child(_category_row)
+	_column.add_child(_category_row)
 
 	_scroll = ScrollContainer.new()
 	_scroll.custom_minimum_size = Vector2(0, 84)
@@ -99,22 +104,21 @@ func _build() -> void:
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	_scroll.follow_focus = true
-	column.add_child(_scroll)
+	_column.add_child(_scroll)
 
 	_list = VBoxContainer.new()
 	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_list.add_theme_constant_override("separation", 2)
+	_list.add_theme_constant_override("separation", 6)
 	_scroll.add_child(_list)
 
 	# Descriptions come from core option definitions and can be long. Keep a
-	# fixed, scrollable text viewport instead of clipping two lines in 24px.
+	# scrollable text viewport sized to the screen instead of clipping.
 	_info_scroll = ScrollContainer.new()
-	_info_scroll.custom_minimum_size = Vector2(0, 46)
 	_info_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_info_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_info_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	_info_scroll.follow_focus = false
-	column.add_child(_info_scroll)
+	_column.add_child(_info_scroll)
 
 	_info_label = Label.new()
 	_info_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -124,24 +128,26 @@ func _build() -> void:
 	_info_scroll.add_child(_info_label)
 
 	_note_label = Label.new()
-	_note_label.custom_minimum_size = Vector2(0, 12)
 	_note_label.add_theme_color_override("font_color", MimiPalette.MIST)
-	column.add_child(_note_label)
+	_note_label.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
+	_note_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_column.add_child(_note_label)
 
-	var actions := HBoxContainer.new()
-	actions.add_theme_constant_override("separation", 4)
-	column.add_child(actions)
+	_actions_grid = GridContainer.new()
+	_actions_grid.columns = 2
+	_actions_grid.add_theme_constant_override("h_separation", 6)
+	_actions_grid.add_theme_constant_override("v_separation", 6)
+	_column.add_child(_actions_grid)
 
 	_reset_button = _make_button()
 	_reset_button.pressed.connect(_on_reset_pressed)
-	actions.add_child(_reset_button)
+	_actions_grid.add_child(_reset_button)
 
 	_close_button = _make_button()
 	_close_button.pressed.connect(close)
-	actions.add_child(_close_button)
+	_actions_grid.add_child(_close_button)
 
 	_hints = ActionHints.new()
-	_hints.custom_minimum_size = Vector2(0, 10)
 	_hints.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_hints.clip_text = true
 	_hints.set_actions([
@@ -149,12 +155,39 @@ func _build() -> void:
 		{ "text": "core_options.hint_adjust", "controller": "< >", "keyboard": "LEFT/RIGHT" },
 		{ "text": "action.back", "action": "mimi_back", "keyboard": "ESC" },
 	])
-	column.add_child(_hints)
+	_column.add_child(_hints)
+
+
+## Responsive panel: fills the safe area minus 8px; buttons stack in portrait
+## and sit side by side in landscape; the description viewport scales with the
+## screen height.
+func _apply_layout() -> void:
+	if _panel == null:
+		return
+	var content := Ui.content_rect(8.0)
+	var portrait := Ui.is_portrait()
+	var compact := Ui.is_short() and not portrait
+	_panel.position = content.position
+	_panel.size = content.size
+	_actions_grid.columns = 2 if (not portrait or content.size.x >= 520.0) else 1
+	_reset_button.custom_minimum_size = Vector2(0, 44.0 if compact else 48.0)
+	_close_button.custom_minimum_size = Vector2(0, 44.0 if compact else 48.0)
+	_reset_button.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
+	_close_button.add_theme_font_size_override("font_size", MimiThemeFactory.FONT_SIZE)
+	_category_row.custom_minimum_size = Vector2(0, 44.0 if compact else 52.0)
+	# Single-line keyboard/controller hints do not fit narrow portrait widths;
+	# hide them there instead of inflating the panel's minimum width.
+	_hints.visible = not compact and not Ui.is_narrow()
+	_note_label.visible = not compact or content.size.y >= 300.0
+	var info_h := clampf(content.size.y * 0.16, 44.0, 120.0)
+	_info_scroll.custom_minimum_size = Vector2(0, 42.0 if compact else info_h)
+	_scroll.custom_minimum_size = Vector2(0, 60.0)
+	_column.add_theme_constant_override("separation", 4 if compact else 6)
 
 
 func _make_button() -> Button:
 	var button := Button.new()
-	button.custom_minimum_size = Vector2(0, 20)
+	button.custom_minimum_size = Vector2(0, MimiThemeFactory.BUTTON_HEIGHT)
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	button.clip_text = true
 	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -206,6 +239,7 @@ func _open_internal(return_focus: Control) -> void:
 		_return_focus = get_viewport().gui_get_focus_owner()
 	_category_key = "__all__"
 	visible = true
+	_apply_layout()
 	_refresh_texts()
 	_build_categories()
 	_refresh_rows(true)
@@ -237,7 +271,7 @@ func _refresh_texts() -> void:
 	_core_label.text = _core_display
 	_reset_button.text = Locale.t("core_options.reset")
 	_close_button.text = Locale.t("common.close")
-	_note_label.text = Locale.t("core_options.restart_note")
+	_note_label.text = TextFit.wrap_text(Locale.t("core_options.restart_note"), maxf(120.0, Ui.content_rect(8.0).size.x - 24.0), MimiThemeFactory.SMALL_FONT_SIZE)
 	if _rows.is_empty():
 		_info_label.text = Locale.t("core_options.select_option")
 

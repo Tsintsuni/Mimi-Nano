@@ -33,6 +33,8 @@ func _ready() -> void:
 	_refresh_status()
 	_build_core_list()
 	Locale.locale_changed.connect(_on_locale_changed)
+	Ui.changed.connect(_apply_layout)
+	_apply_layout()
 	if not _core_buttons.is_empty():
 		(_core_buttons.values()[0] as Button).grab_focus()
 	else:
@@ -73,13 +75,12 @@ func _build() -> void:
 	add_child(PixelBackdrop.new())
 
 	_title_label = Label.new()
-	_title_label.position = Vector2(16, 3)
+	MimiThemeFactory.style_title(_title_label, MimiThemeFactory.TITLE_FONT_SIZE)
 	_title_label.add_theme_color_override("font_color", MimiPalette.ACCENT)
+	_title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	add_child(_title_label)
 
 	_scroll = ScrollContainer.new()
-	_scroll.position = Vector2(16, 28)
-	_scroll.size = Vector2(448, 176)
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	_scroll.follow_focus = true
@@ -87,21 +88,18 @@ func _build() -> void:
 
 	_list = VBoxContainer.new()
 	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_list.add_theme_constant_override("separation", 2)
+	_list.add_theme_constant_override("separation", 8)
 	_scroll.add_child(_list)
 
 	_status_label = Label.new()
-	_status_label.position = Vector2(16, 205)
-	_status_label.size = Vector2(448, 20)
 	_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_status_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_status_label.add_theme_color_override("font_color", MimiPalette.MIST)
 	_status_label.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
 	add_child(_status_label)
 
 	_back_button = Button.new()
-	_back_button.position = Vector2(16, 228)
-	_back_button.size = Vector2(448, 22)
 	_back_button.clip_text = true
 	_back_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_back_button.pressed.connect(_on_back_pressed)
@@ -109,13 +107,38 @@ func _build() -> void:
 	add_child(_back_button)
 
 	_hints = ActionHints.new()
-	_hints.position = Vector2(16, 252)
-	_hints.size = Vector2(448, 14)
 	_hints.set_actions([
 		{ "text": "action.select", "action": "mimi_accept", "keyboard": "ENTER" },
 		{ "text": "action.back", "action": "mimi_back", "keyboard": "ESC" },
 	])
 	add_child(_hints)
+
+
+## Responsive layout: title, scrolling core list, hint and full-width BACK.
+func _apply_layout() -> void:
+	if _title_label == null:
+		return
+	var content := Ui.content_rect(10.0)
+	var portrait := Ui.is_portrait()
+	var compact := Ui.is_short() and not portrait
+	var title_h := 22.0
+	_title_label.position = Vector2(content.position.x + 4.0, content.position.y + 2.0)
+	_title_label.size = Vector2(content.size.x - 8.0, title_h)
+	var hints_h := 16.0 if compact else 18.0
+	_hints.position = Vector2(content.position.x + 4.0, content.end.y - hints_h)
+	_hints.size = Vector2(content.size.x - 8.0, hints_h)
+	var back_h := 44.0 if compact else 48.0
+	_back_button.position = Vector2(content.position.x + 4.0, _hints.position.y - 6.0 - back_h)
+	_back_button.size = Vector2(content.size.x - 8.0, back_h)
+	var status_h := 22.0 if compact else 44.0
+	_status_label.position = Vector2(content.position.x + 4.0, _back_button.position.y - 6.0 - status_h)
+	_status_label.size = Vector2(content.size.x - 8.0, status_h)
+	var scroll_y := _title_label.position.y + title_h + 6.0
+	_scroll.position = Vector2(content.position.x + 4.0, scroll_y)
+	_scroll.size = Vector2(content.size.x - 8.0, maxf(60.0, _status_label.position.y - 6.0 - scroll_y))
+	_list.custom_minimum_size = Vector2(_scroll.size.x, 0.0)
+	for base: String in _core_buttons:
+		(_core_buttons[base] as Button).custom_minimum_size = Vector2(0, 52.0)
 
 	_panel = CoreOptionsPanel.new()
 	_panel.name = "CoreOptionsPanel"
@@ -163,7 +186,7 @@ func _build_core_list() -> void:
 	for core: Dictionary in CoreCatalog.CORE_CATALOG:
 		var base := str(core["base"])
 		var button := Button.new()
-		button.custom_minimum_size = Vector2(0, 22)
+		button.custom_minimum_size = Vector2(0, 52.0)
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.clip_text = true
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -197,6 +220,23 @@ func _on_panel_closed() -> void:
 func _on_back_pressed() -> void:
 	Sfx.play("back")
 	back_requested.emit()
+
+
+func _rect_dict(c: Variant) -> Dictionary:
+	if c == null or not c is Control or not is_instance_valid(c) or not (c as Control).is_visible_in_tree():
+		return {}
+	var r := (c as Control).get_global_rect()
+	return { "x": r.position.x, "y": r.position.y, "w": r.size.x, "h": r.size.y }
+
+
+func get_debug_summary() -> Dictionary:
+	var rects: Array = []
+	for base: String in _core_buttons:
+		var rect := _rect_dict(_core_buttons[base])
+		if not rect.is_empty():
+			rect["id"] = base
+			rects.append(rect)
+	return { "core_rects": rects, "back_rect": _rect_dict(_back_button) }
 
 
 func get_ui_state() -> Dictionary:

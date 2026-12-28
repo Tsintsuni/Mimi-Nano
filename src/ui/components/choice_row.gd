@@ -3,24 +3,42 @@ extends Button
 ## Single focusable row that cycles through options. Tap/accept cycles
 ## forward; left/right cycle backward/forward; keyboard and gamepad share
 ## the Button's native focus activation.
+##
+## Responsive text: the row shows "Title: Value" on one line when it fits the
+## available width at body size (12), otherwise at 11, otherwise wraps the
+## value onto a second line so long localized labels never clip.
 
 signal selection_changed(value: Variant)
 
 const NavRepeat = preload("res://src/ui/models/nav_repeat.gd")
+const TextFit = preload("res://src/ui/models/text_fit.gd")
 
 var title_key := ""
 var title_override := ""
 var _options: Array = []
 var _selected_index := 0
 var _nav := NavRepeat.new()
+var _two_lines := false
+
+
+## Width is owned by the parent container. Reporting the label's natural width
+## as a minimum would let a long row (e.g. "Flash protection: Inherit default")
+## widen its panel past the portrait window before _refresh_text can shrink it.
+func _get_minimum_size() -> Vector2:
+	return Vector2(64.0, 24.0)
 
 
 func _ready() -> void:
 	focus_mode = Control.FOCUS_NONE if disabled else Control.FOCUS_ALL
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	alignment = HORIZONTAL_ALIGNMENT_LEFT
+	clip_text = false
+	autowrap_mode = TextServer.AUTOWRAP_OFF
+	add_theme_font_size_override("font_size", MimiThemeFactory.FONT_SIZE)
 	pressed.connect(_on_pressed)
 	focus_entered.connect(func() -> void: Sfx.play("move"))
 	focus_exited.connect(func() -> void: _nav.reset())
+	resized.connect(_refresh_text)
 	Locale.locale_changed.connect(_refresh_text)
 	_refresh_text()
 
@@ -98,6 +116,8 @@ func _on_pressed() -> void:
 	cycle(1)
 
 
+## Recomputes the label layout for the current row width. Returns true when
+## the row needs the taller two-line height.
 func _refresh_text() -> void:
 	if _options.is_empty():
 		return
@@ -107,7 +127,50 @@ func _refresh_text() -> void:
 	var value_key := str(option.get("text_key", ""))
 	var value_text := Locale.t(value_key) if not value_key.is_empty() else str(option.get("text", ""))
 	var row_title := title_override if not title_override.is_empty() else Locale.t(title_key)
-	text = "%s: %s" % [row_title, value_text]
+	var full := "%s: %s" % [row_title, value_text]
+	var width := size.x
+	if width <= 40.0:
+		width = 400.0
+	# Keep a safety margin for the vertical scrollbar and borders; on narrow
+	# (portrait phone) rows prefer a wrapped two-line label over a cramped
+	# single line that could widen the panel past the window.
+	var available := width - 24.0
+	if Ui.is_narrow():
+		available = minf(available, 344.0)
+	available = maxf(80.0, available)
+	var body := MimiThemeFactory.FONT_SIZE
+	var small := MimiThemeFactory.SMALL_FONT_SIZE
+	var new_size := body
+	_two_lines = false
+	if TextFit.text_fits(full, available, body):
+		text = full
+	elif TextFit.text_fits(full, available, small):
+		text = full
+		new_size = small
+	else:
+		_two_lines = true
+		if TextFit.text_fits(row_title, available, body) and TextFit.text_fits(value_text, available, body):
+			text = "%s\n%s" % [row_title, value_text]
+		elif TextFit.text_fits(row_title, available, small) and TextFit.text_fits(value_text, available, small):
+			text = "%s\n%s" % [row_title, value_text]
+			new_size = small
+		elif TextFit.text_fits(full, available, 10):
+			text = full
+			new_size = 10
+		else:
+			text = "%s\n%s" % [row_title, value_text]
+			new_size = 10
+	add_theme_font_size_override("font_size", new_size)
+
+
+## Two-line rows need a little more height than the 48px one-line target.
+func is_two_line() -> bool:
+	return _two_lines
+
+
+func apply_row_width(row_width: float) -> void:
+	size.x = row_width
+	_refresh_text()
 
 
 ## Public read-only snapshot used by automated UI tests instead of reaching
@@ -117,4 +180,5 @@ func get_ui_state() -> Dictionary:
 		"options": _options,
 		"selected_index": _selected_index,
 		"nav": _nav,
+		"two_lines": _two_lines,
 	}

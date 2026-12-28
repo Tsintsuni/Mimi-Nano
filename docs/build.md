@@ -120,9 +120,29 @@ node tests/e2e/android_polish.mjs
 node tests/e2e/error_flows.mjs
 node tests/e2e/stress.mjs
 node tests/e2e/media_settings.mjs
+node tests/e2e/responsive_flow.mjs          # portrait/landscape responsive UI
 node tests/e2e/core_matrix.mjs --require-all
 node tests/e2e/captures.mjs                 # writes build/screenshots/captures/*.png
 ```
+
+Real-phone suites (need the moto g34 on USB with `adb forward tcp:9222
+localabstract:chrome_devtools_remote` and the dev server reversed on 8060;
+see `docs/android-test.md` for the prerequisites of each):
+
+```powershell
+node tests/e2e/phone_matrix.mjs              # fixtures, 30 s perf, full touch flow
+node tests/e2e/phone_responsive.mjs          # portrait/landscape, rotation, keyboard
+node tests/e2e/phone_shader.mjs              # set MIMI_PHONE_ORIENTATION=portrait|landscape
+$env:MIMI_PHONE_URL = "<https-origin>"       # for the installed-PWA library
+node tests/e2e/phone_import_roms.mjs [--fresh]   # D:\ROM -> DocumentsUI picker
+node tests/e2e/phone_roms.mjs                # boot all 103 imported titles
+node tests/e2e/phone_installed.mjs           # WebAPK launcher + offline cold start
+```
+
+`tests/e2e/phone_lib.mjs` reads `MIMI_PHONE_URL` (default
+`http://localhost:8060`); for the HTTPS origin pass it to both the import and
+browser scripts. Never commit or serve ROM files: the HTTPS tunnel exposes
+only `build/web`.
 
 `scripts/test_all.ps1` runs the whole sweep in order and stops on the first
 failure. Each E2E script starts its own `serve.mjs` on its own port
@@ -153,6 +173,13 @@ Optional environment variables:
 python scripts/make_icons.py
 ```
 
-Writes `web/icons/icon_{144,180,192,512,maskable_512}.png` and `icon.png`
-using only the Python stdlib (zlib/struct); maskable artwork stays inside the
-80% safe zone.
+`icon.svg` at the project root is the single source of truth (512x512
+orange checkerboard Mimi palette). `make_icons.py` parses its `<rect>`
+elements and rasterizes `icon.png` (256) plus
+`web/icons/icon_{144,180,192,512}.png` and `icon_maskable_512.png` with a
+pure-stdlib PNG writer and box-filtered downscale. `web/.gdignore` was
+removed so Godot imports the refreshed icons; `scripts/post_export.mjs`
+points the manifest only at `icons/icon_{144,192,512}.png` and
+`icons/icon_maskable_512.png` (Godot's own `index.*.png` copies are not in
+the manifest) and precaches them in the service worker. Re-run
+`scripts/export_web.ps1` after regenerating icons.

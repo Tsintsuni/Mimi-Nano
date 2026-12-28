@@ -24,7 +24,7 @@ const PENDING_SAVE_TIMEOUT_MS := 6000
 var _title: Label
 var _grid: GridContainer
 var _status_label: Label
-var _action_bar: HBoxContainer
+var _action_bar: GridContainer
 var _primary_button: Button
 var _overwrite_button: Button
 var _delete_button: Button
@@ -54,6 +54,8 @@ func _init() -> void:
 
 func _ready() -> void:
 	Locale.locale_changed.connect(_on_locale_changed)
+	Ui.changed.connect(_apply_layout)
+	_apply_layout()
 
 
 func open(p_host: WebHost, p_store: RefCounted, thumb_provider: Callable, playtime_provider: Callable, _return_focus: Control = null) -> void:
@@ -65,6 +67,7 @@ func open(p_host: WebHost, p_store: RefCounted, thumb_provider: Callable, playti
 	_status_key = ""
 	_status_args = []
 	_status_label.text = ""
+	_apply_layout()
 	visible = true
 	_refresh_title()
 	_refresh_slots()
@@ -109,33 +112,30 @@ func _build() -> void:
 	add_child(dim)
 
 	_title = Label.new()
-	_title.position = Vector2(16, 3)
-	_title.size = Vector2(448, 20)
-	MimiThemeFactory.style_title(_title)
+	MimiThemeFactory.style_title(_title, MimiThemeFactory.TITLE_FONT_SIZE)
 	_title.clip_text = true
+	_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_title.add_theme_color_override("font_color", MimiPalette.ACCENT)
 	add_child(_title)
 
 	_grid = GridContainer.new()
 	_grid.columns = 2
-	_grid.position = Vector2(38, 24)
-	_grid.size = Vector2(404, 150)
-	_grid.add_theme_constant_override("h_separation", 12)
-	_grid.add_theme_constant_override("v_separation", 6)
+	_grid.add_theme_constant_override("h_separation", 8)
+	_grid.add_theme_constant_override("v_separation", 8)
 	add_child(_grid)
 
 	_status_label = Label.new()
-	_status_label.position = Vector2(16, 176)
-	_status_label.size = Vector2(448, 17)
 	_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_status_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_status_label.add_theme_color_override("font_color", MimiPalette.MIST)
 	_status_label.clip_text = true
+	_status_label.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
 	add_child(_status_label)
 
-	_action_bar = HBoxContainer.new()
-	_action_bar.position = Vector2(16, 195)
-	_action_bar.size = Vector2(448, 23)
-	_action_bar.add_theme_constant_override("separation", 4)
+	_action_bar = GridContainer.new()
+	_action_bar.columns = 4
+	_action_bar.add_theme_constant_override("h_separation", 6)
+	_action_bar.add_theme_constant_override("v_separation", 6)
 	add_child(_action_bar)
 
 	_primary_button = _make_action_button()
@@ -155,19 +155,60 @@ func _build() -> void:
 	_action_bar.add_child(_back_button)
 
 	_hints = ActionHints.new()
-	_hints.position = Vector2(16, 221)
-	_hints.size = Vector2(448, 36)
 	add_child(_hints)
 
 
 func _make_action_button() -> Button:
 	var button := Button.new()
-	button.custom_minimum_size = Vector2(0, 23)
+	button.custom_minimum_size = Vector2(0, MimiThemeFactory.BUTTON_HEIGHT)
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	button.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
 	button.clip_text = true
 	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	return button
+
+
+## Responsive layout: 4 cards across in landscape, 2x2 grid in portrait;
+## action buttons in 4 columns (landscape) or 2x2 (portrait), all >= 48px.
+func _apply_layout() -> void:
+	if _title == null:
+		return
+	var content := Ui.content_rect(8.0)
+	var portrait := Ui.is_portrait()
+	var compact := Ui.is_short() and not portrait
+	var title_h := 22.0
+	_title.position = Vector2(content.position.x + 2.0, content.position.y)
+	_title.size = Vector2(content.size.x - 4.0, title_h)
+	_hints.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
+	var hints_h := 34.0 if portrait else (16.0 if compact else 18.0)
+	if compact:
+		hints_h = 0.0
+	_hints.visible = hints_h > 0.0
+	_hints.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if portrait else TextServer.AUTOWRAP_OFF
+	_hints.position = Vector2(content.position.x + 2.0, content.end.y - hints_h)
+	_hints.size = Vector2(content.size.x - 4.0, maxf(1.0, hints_h))
+	var btn_h := 44.0 if compact else 48.0
+	var action_rows := 2 if portrait else 1
+	_action_bar.columns = 2 if portrait else 4
+	var actions_h := float(action_rows) * btn_h + float(action_rows - 1) * 6.0
+	var actions_y := _hints.position.y - (4.0 if compact else 6.0) - actions_h
+	_action_bar.position = Vector2(content.position.x + 2.0, actions_y)
+	_action_bar.size = Vector2(content.size.x - 4.0, actions_h)
+	for button: Button in [_primary_button, _overwrite_button, _delete_button, _back_button]:
+		button.custom_minimum_size = Vector2(0, btn_h)
+	var status_h := 18.0 if compact else 22.0
+	_status_label.position = Vector2(content.position.x + 2.0, actions_y - 4.0 - status_h)
+	_status_label.size = Vector2(content.size.x - 4.0, status_h)
+	var grid_y := _title.position.y + title_h + 6.0
+	_grid.columns = 2 if portrait else 4
+	_grid.position = Vector2(content.position.x + 2.0, grid_y)
+	_grid.size = Vector2(content.size.x - 4.0, maxf(90.0, _status_label.position.y - 6.0 - grid_y))
+	for card: Variant in _slot_cards:
+		if card is Control and is_instance_valid(card):
+			var c := card as Control
+			c.custom_minimum_size = Vector2(0, 88.0)
+			c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			c.size_flags_vertical = Control.SIZE_EXPAND_FILL
 
 
 func _refresh_title() -> void:
@@ -185,8 +226,9 @@ func _refresh_slots() -> void:
 	for slot in SLOT_COUNT:
 		var card := CardButton.new()
 		card.focus_mode = Control.FOCUS_ALL
-		card.custom_minimum_size = Vector2(196, 72)
-		card.size = Vector2(196, 72)
+		card.custom_minimum_size = Vector2(0, 88.0)
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		card.selected = slot == _selected_slot
 		card.set_caption("")
 		card.get_caption_label().visible = false
@@ -194,31 +236,36 @@ func _refresh_slots() -> void:
 		card.focus_entered.connect(_on_slot_focused.bind(slot))
 		_grid.add_child(card)
 
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 6)
-		row.alignment = BoxContainer.ALIGNMENT_BEGIN
-		card.add_custom_content(row)
-		row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		row.offset_left = 6
-		row.offset_top = 6
-		row.offset_right = -6
-		row.offset_bottom = -6
+		var column := VBoxContainer.new()
+		column.add_theme_constant_override("separation", 4)
+		card.add_custom_content(column)
+		column.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		column.offset_left = 6
+		column.offset_top = 6
+		column.offset_right = -6
+		column.offset_bottom = -6
 
 		var thumb := TextureRect.new()
-		thumb.custom_minimum_size = Vector2(80, 45)
+		thumb.custom_minimum_size = Vector2(0, 40)
+		thumb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		thumb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		thumb.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_child(thumb)
+		column.add_child(thumb)
 
 		var info := Label.new()
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.custom_minimum_size = Vector2(0, 34)
 		info.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		info.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		info.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+		info.clip_text = true
+		info.max_lines_visible = 3
 		info.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
-		row.add_child(info)
+		column.add_child(info)
 
 		var exists: bool = _store.has_slot(slot)
 		if exists:

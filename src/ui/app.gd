@@ -1,10 +1,11 @@
 extends Control
 
-## Root shell: owns the 480x270 logical UI SubViewport (rendered at the fitted
-## window resolution), the theme, the App-level GameSurface/post-process layers
-## and screen switching. Web extras: debug state publishing for tests, on-screen
-## debug overlay (?mimi_debug=1), Android back-gesture guard, visibility
-## auto-pause, screen wake lock and PWA update flag.
+## Root shell: owns the responsive full-window UI SubViewport (logical units
+## are CSS pixels, rendered at device-pixel resolution), the theme, the
+## App-level GameSurface/post-process layers and screen switching. Web extras:
+## debug state publishing for tests, on-screen debug overlay (?mimi_debug=1),
+## Android back-gesture guard, visibility auto-pause, screen wake lock and PWA
+## update flag.
 
 const HOME_SCENE := preload("res://src/ui/home/home.tscn")
 const SETTINGS_SCENE := preload("res://src/ui/settings/settings.tscn")
@@ -13,7 +14,7 @@ const CORE_SETTINGS_SCENE := preload("res://src/ui/settings/core_settings.tscn")
 const PLAYER_SCENE := preload("res://src/ui/player/player.tscn")
 const ScreenWipe = preload("res://src/ui/components/screen_wipe.gd")
 const PixelBackdrop = preload("res://src/ui/components/pixel_backdrop.gd")
-const ScreenFit = preload("res://src/ui/models/screen_fit.gd")
+const PlayerLayout = preload("res://src/ui/models/player_layout.gd")
 const GameKey = preload("res://src/ui/models/game_key.gd")
 const GameGeometry = preload("res://src/ui/models/game_geometry.gd")
 const ShaderLibrary = preload("res://src/ui/models/shader_library.gd")
@@ -23,6 +24,7 @@ const Storage = preload("res://src/core/storage.gd")
 
 const CANVAS_SIZE := Vector2(480, 270)
 const CAPTURE_FRAMES := 12
+const METRICS_POLL_SEC := 0.25
 
 @onready var pixel_viewport: SubViewportContainer = %PixelViewport
 @onready var screen_host: Control = %ScreenHost
@@ -63,6 +65,11 @@ var _audio_frames_pulled_total := 0
 var _standalone := false
 var _offline_ready := false
 var _boot_count := -1
+var _ui_scale_to_root := 1.0
+var _ui_root_size := Vector2(1280, 720)
+var _ui_density := 1.0
+var _metrics_accum := 0.0
+var _metrics_signature := ""
 
 
 func _ready() -> void:
@@ -71,6 +78,7 @@ func _ready() -> void:
 	theme = MimiThemeFactory.build()
 	screen_host.theme = theme
 	_ui_subviewport = pixel_viewport.get_node("SubViewport") as SubViewport
+	Ui.subviewport = _ui_subviewport
 	_bridge = WebBridge.new()
 	_effects_profile = Config.get_shader_default()
 
@@ -100,7 +108,7 @@ func _ready() -> void:
 	_home_backdrop_holder = Control.new()
 	_home_backdrop_holder.name = "HomeBackdrop"
 	_home_backdrop_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_home_backdrop_holder.size = CANVAS_SIZE
+	_home_backdrop_holder.size = get_viewport_rect().size
 	_home_backdrop_holder.visible = false
 	add_child(_home_backdrop_holder)
 	var home_backdrop: Control = PixelBackdrop.new()
@@ -124,8 +132,10 @@ func _ready() -> void:
 			_run_boot_probe()
 	_update_service_flags()
 
-	get_viewport().size_changed.connect(_fit_viewport)
+	get_viewport().size_changed.connect(_on_window_resized)
 	Config.changed.connect(_on_config_changed)
+	Library.changed.connect(_refresh_debug_state)
+	Locale.locale_changed.connect(_refresh_debug_state)
 	_fit_viewport()
 	_show_home()
 	if not OS.get_environment("MIMI_CAPTURE_DIR").is_empty():
@@ -210,6 +220,10 @@ func _process(delta: float) -> void:
 		_on_frame_gap()
 	_last_frame_ms = now_ms
 	_service_accum += delta
+	_metrics_accum += delta
+	if _metrics_accum >= METRICS_POLL_SEC:
+		_metrics_accum = 0.0
+		_poll_window_metrics()
 	if _service_accum >= 0.25:
 		_service_accum = 0.0
 		_poll_web_services()
@@ -249,20 +263,80 @@ func _process_ui_gating() -> void:
 		_ui_subviewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 
 
+func _on_window_resized() -> void:
+	_fit_viewport()
+
+
+## Reads the window metrics used by the responsive UI. On the web these are
+## CSS pixels from window.innerWidth/innerHeight, devicePixelRatio and the
+## env(safe-area-inset-*) probe; off-web the Godot window rect is used 1:1.
+func _read_window_metrics() -> Dictionary:
+	var root_size := get_viewport_rect().size
+	var css := root_size
+	var dpr := 1.0
+	var insets := { "left": 0.0, "top": 0.0, "right": 0.0, "bottom": 0.0 }
+	if _bridge != null and _bridge.is_available():
+		var parsed: Variant = JSON.parse_string(_bridge.get_js_metrics_json())
+		if parsed is Dictionary:
+			var metrics := parsed as Dictionary
+			var vp: Variant = metrics.get("viewport", [])
+			if vp is Array and (vp as Array).size() == 2 and float((vp as Array)[0]) > 0.0 and float((vp as Array)[1]) > 0.0:
+				css = Vector2(float((vp as Array)[0]), float((vp as Array)[1]))
+			dpr = maxf(0.5, float(metrics.get("dpr", 1.0)))
+			var sa: Variant = metrics.get("safeArea", {})
+			if sa is Dictionary:
+				var s := sa as Dictionary
+				insets = {
+					"left": maxf(0.0, float(s.get("left", 0.0))),
+					"top": maxf(0.0, float(s.get("top", 0.0))),
+					"right": maxf(0.0, float(s.get("right", 0.0))),
+					"bottom": maxf(0.0, float(s.get("bottom", 0.0))),
+				}
+	var physical := Vector2i(maxi(1, roundi(css.x * dpr)), maxi(1, roundi(css.y * dpr)))
+	return {
+		"css": css,
+		"dpr": dpr,
+		"insets": insets,
+		"physical": physical,
+		"root": root_size,
+		"signature": "%s|%.3f|%s|%s" % [str(css), dpr, str(insets), str(root_size)],
+	}
+
+
+func _poll_window_metrics() -> void:
+	if _bridge == null or not _bridge.is_available():
+		return
+	var metrics := _read_window_metrics()
+	if str(metrics["signature"]) != _metrics_signature:
+		_fit_viewport()
+
+
 func _fit_viewport() -> void:
-	var area := get_viewport_rect().size
-	var fitted := ScreenFit.compute(area, Config.get_display_mode())
-	var scale := Vector2(fitted.size.x / CANVAS_SIZE.x, fitted.size.y / CANVAS_SIZE.y)
-	var subviewport := pixel_viewport.get_node("SubViewport") as SubViewport
-	subviewport.size = Vector2i(maxi(1, roundi(fitted.size.x)), maxi(1, roundi(fitted.size.y)))
-	subviewport.size_2d_override = Vector2i(CANVAS_SIZE)
-	subviewport.size_2d_override_stretch = true
-	pixel_viewport.scale = Vector2.ONE
-	pixel_viewport.position = fitted.position
-	pixel_viewport.size = Vector2(subviewport.size)
+	if _ui_subviewport == null:
+		return
+	var metrics := _read_window_metrics()
+	_metrics_signature = str(metrics["signature"])
+	var root_size: Vector2 = metrics["root"]
+	var css: Vector2 = metrics["css"]
+	var phys: Vector2i = metrics["physical"]
+	var insets: Dictionary = metrics["insets"]
+	_ui_root_size = root_size
+	_ui_density = float(metrics["dpr"])
+	_ui_scale_to_root = root_size.y / maxf(1.0, css.y)
+	Ui.set_metrics(css, insets, _ui_density, phys)
+	# Render the UI at physical device-pixel resolution with a CSS-pixel
+	# logical canvas, then map the SubViewport texture onto the whole window.
+	_ui_subviewport.size = phys
+	_ui_subviewport.size_2d_override = Vector2i(maxi(1, roundi(css.x)), maxi(1, roundi(css.y)))
+	_ui_subviewport.size_2d_override_stretch = true
+	pixel_viewport.stretch = false
+	pixel_viewport.position = Vector2.ZERO
+	pixel_viewport.size = Vector2(phys)
+	pixel_viewport.scale = Vector2(root_size.x / float(maxi(1, phys.x)), root_size.y / float(maxi(1, phys.y)))
 	if _home_backdrop_holder != null:
-		_home_backdrop_holder.scale = scale
-		_home_backdrop_holder.position = fitted.position
+		_home_backdrop_holder.scale = Vector2.ONE
+		_home_backdrop_holder.position = Vector2.ZERO
+		_home_backdrop_holder.size = root_size
 	_layout_game_surface()
 	request_ui_redraw()
 
@@ -317,34 +391,31 @@ func _present_game_video() -> void:
 		return
 	_post_process.set_configuration(_effects_profile, _effects_guard_mode)
 	_post_process.set_source(source)
-	var target := _compute_game_rect(source.get_size())
-	_post_process.set_output_size(Vector2i(maxi(1, roundi(target.size.x)), maxi(1, roundi(target.size.y))))
-	var final_texture: Texture2D = _post_process.get_final_texture()
-	_game_surface.texture = final_texture if final_texture != null else source
 	_layout_game_surface()
 
 
-func _compute_game_rect(tex_size: Vector2) -> Rect2:
-	var fitted := ScreenFit.compute(get_viewport_rect().size, Config.get_display_mode())
-	var canvas_scale := Vector2(fitted.size.x / CANVAS_SIZE.x, fitted.size.y / CANVAS_SIZE.y)
-	var game_canvas := GameGeometry.fit_rect(CANVAS_SIZE, tex_size, _game_geometry, Config.get_aspect_mode())
-	return Rect2(fitted.position + game_canvas.position * canvas_scale, game_canvas.size * canvas_scale)
+## Game video rect in UI logical units (CSS px on the web).
+func _game_css_rect(tex_size: Vector2) -> Rect2:
+	return PlayerLayout.video_rect(Ui.size, Ui.insets, tex_size, _game_geometry, Config.get_aspect_mode())
 
 
 func _layout_game_surface() -> void:
 	if _game_surface == null:
 		return
 	if _post_process != null and _game_source_texture != null:
-		var target := _compute_game_rect(_game_source_texture.get_size())
-		_post_process.set_output_size(Vector2i(maxi(1, roundi(target.size.x)), maxi(1, roundi(target.size.y))))
+		var css_rect := _game_css_rect(_game_source_texture.get_size())
+		_post_process.set_output_size(Vector2i(
+			maxi(1, roundi(css_rect.size.x * _ui_density)),
+			maxi(1, roundi(css_rect.size.y * _ui_density))
+		))
 		var final_texture: Texture2D = _post_process.get_final_texture()
 		_game_surface.texture = final_texture if final_texture != null else _game_source_texture
 	if _game_surface.texture == null or _game_source_texture == null:
 		_game_surface.visible = false
 		return
-	var rect := _compute_game_rect(_game_source_texture.get_size())
-	_game_surface.position = rect.position
-	_game_surface.size = rect.size
+	var css_rect := _game_css_rect(_game_source_texture.get_size())
+	_game_surface.position = css_rect.position * _ui_scale_to_root
+	_game_surface.size = css_rect.size * _ui_scale_to_root
 	_game_surface.visible = true
 
 
@@ -645,6 +716,12 @@ func _refresh_debug_state() -> void:
 		"back_guard_on": _back_guard_on,
 		"viewport": [int(get_viewport_rect().size.x), int(get_viewport_rect().size.y)],
 		"fit_rect": _debug_fit_rect(),
+		"ui_size": [Ui.size.x, Ui.size.y],
+		"ui_insets": Ui.insets.duplicate(),
+		"ui_orientation": Ui.orientation_name(),
+		"ui_density": Ui.density,
+		"ui_root_scale": _ui_scale_to_root,
+		"video_rect": _debug_video_rect(),
 	}
 	var json := JSON.stringify(state)
 	if json != _last_debug_json:
@@ -652,8 +729,17 @@ func _refresh_debug_state() -> void:
 		_bridge.set_debug_state(json)
 
 
+## Full UI canvas rect in UI logical units (the screen is filled edge to edge
+## up to the safe-area insets; screens lay out inside Ui.content_rect()).
 func _debug_fit_rect() -> Dictionary:
-	var r := current_fit_rect()
+	return {"x": 0.0, "y": 0.0, "w": Ui.size.x, "h": Ui.size.y}
+
+
+func _debug_video_rect() -> Dictionary:
+	var tex_size := Vector2.ZERO
+	if _game_source_texture != null:
+		tex_size = _game_source_texture.get_size()
+	var r := PlayerLayout.video_rect(Ui.size, Ui.insets, tex_size, _game_geometry, Config.get_aspect_mode())
 	return {"x": r.position.x, "y": r.position.y, "w": r.size.x, "h": r.size.y}
 
 

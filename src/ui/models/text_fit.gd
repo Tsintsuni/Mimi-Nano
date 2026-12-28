@@ -58,6 +58,44 @@ static func line_count(text: String, max_width: float, font_size: int = MimiThem
 	return total
 
 
+## Greedy word wrap returning text with explicit newlines. Used for labels
+## inside containers where relying on Label autowrap would report a huge
+## minimum height while the label width is still zero (which inflates dialogs
+## and pushes buttons off-screen). Keeps existing paragraph breaks.
+static func wrap_text(text: String, max_width: float, font_size: int = MimiThemeFactoryScript.FONT_SIZE, font: Font = null) -> String:
+	if text.is_empty() or max_width <= 0.0:
+		return text
+	var out_lines: Array[String] = []
+	for paragraph: String in text.split("\n"):
+		if paragraph.is_empty():
+			out_lines.append("")
+			continue
+		var current := ""
+		for word: String in paragraph.split(" ", false):
+			if measure(word, font_size, font) > max_width:
+				if not current.is_empty():
+					out_lines.append(current)
+					current = ""
+				var chunk := ""
+				for character: String in word:
+					if not chunk.is_empty() and not text_fits(chunk + character, max_width, font_size, font):
+						out_lines.append(chunk)
+						chunk = ""
+					chunk += character
+				current = chunk
+				continue
+			var candidate := word if current.is_empty() else current + " " + word
+			if text_fits(candidate, max_width, font_size, font):
+				current = candidate
+			else:
+				if not current.is_empty():
+					out_lines.append(current)
+				current = word
+		if not current.is_empty():
+			out_lines.append(current)
+	return "\n".join(out_lines)
+
+
 ## Height needed to show every wrapped line, including optional vertical
 ## padding. Uses the font's own line height so it tracks Press Start 2P.
 static func required_height(text: String, max_width: float, font_size: int = MimiThemeFactoryScript.FONT_SIZE, font: Font = null, vertical_padding: float = 0.0) -> float:

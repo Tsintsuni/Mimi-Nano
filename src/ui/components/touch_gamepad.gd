@@ -1,19 +1,19 @@
 ﻿extends Control
 
-## Touch-first on-screen gamepad for the 480x270 logical canvas.
+## Touch-first on-screen gamepad drawn in UI logical units (CSS px on web).
 ## Per-system layouts (NES/GB: D-pad + A/B; SNES adds X/Y/L/R; GBA adds L/R),
 ## no analog sticks or L2/R2. Multi-touch by finger index with sliding between
 ## buttons, slider hysteresis-free release outside, haptics on new presses and
-## opacity/scale/safe-area aware drawing. Layout math lives in the pure
-## TouchLayout model (src/ui/models/touch_layout.gd).
+## opacity/scale/safe-area aware drawing. Landscape overlays the video edges;
+## portrait lays out a dedicated deck under the game video.
+## Layout math lives in the pure TouchLayout model (src/ui/models/touch_layout.gd).
 
 signal pause_requested
 
 const TouchLayout = preload("res://src/ui/models/touch_layout.gd")
-const ScreenFit = preload("res://src/ui/models/screen_fit.gd")
+const PlayerLayout = preload("res://src/ui/models/player_layout.gd")
 const WebBridge = preload("res://src/web/web_bridge.gd")
 
-const SAFE_POLL_SEC := 0.5
 const HAPTIC_MS := 8
 
 var _bridge: WebBridge
@@ -22,16 +22,16 @@ var _layout: Dictionary = {"buttons": [], "opacity": 0.65, "scale": 1.0, "system
 var _finger_button: Dictionary = {} # finger index -> button id ("" while sliding outside)
 var _finger_pause := -1
 var _pressed: Dictionary = {} # retro id -> true
-var _safe_poll_accum := 0.0
 var _safe_css: Dictionary = {"left": 0.0, "top": 0.0, "right": 0.0, "bottom": 0.0}
-var _canvas_scale := Vector2.ONE
+var _area_video_rect := Rect2()
 var _layout_signature := ""
-
-# Test hooks for driving the layout headlessly without JS.
-var test_force_active := false
-var test_safe_css_override: Dictionary = {}
-var test_canvas_scale_override: Vector2 = Vector2.ZERO
 var _haptic_count := 0
+
+# Test hooks for driving the layout headlessly without the App/JS metrics.
+var test_force_active := false
+var test_size_override: Vector2 = Vector2.ZERO
+var test_safe_css_override: Dictionary = {}
+var test_video_rect_override: Rect2 = Rect2()
 
 
 func _init() -> void:
@@ -45,17 +45,8 @@ func _ready() -> void:
 	InputMode.mode_changed.connect(_on_external_state_changed)
 	Config.changed.connect(_on_config_changed)
 	Locale.locale_changed.connect(queue_redraw)
+	Ui.changed.connect(_on_ui_changed)
 	_rebuild_layout(true)
-
-
-func _process(delta: float) -> void:
-	if not is_inside_tree():
-		return
-	_safe_poll_accum += delta
-	if _safe_poll_accum < SAFE_POLL_SEC:
-		return
-	_safe_poll_accum = 0.0
-	_rebuild_layout(false)
 
 
 func set_system(system_name: String) -> void:
@@ -75,42 +66,64 @@ func get_layout() -> Dictionary:
 	return _layout
 
 
+## Rebuilds the layout from the current metrics (tests changing the test
+## overrides synchronously, and explicit refreshes).
+func refresh_layout() -> void:
+	_rebuild_layout(true)
+
+
+## Player pushes the current game-video rect (logical units) so the portrait
+## deck anchors right below the picture.
+func set_video_rect(rect: Rect2) -> void:
+	if rect == _area_video_rect:
+		return
+	_area_video_rect = rect
+	_rebuild_layout(true)
+
+
 # ---- layout / safe area ----------------------------------------------------
 
-func _read_safe_area() -> void:
-	if not test_safe_css_override.is_empty():
-		_safe_css = test_safe_css_override.duplicate()
-		_canvas_scale = test_canvas_scale_override if test_canvas_scale_override != Vector2.ZERO else Vector2.ONE
-		return
-	if _bridge != null and _bridge.is_available():
-		var css_parsed: Variant = JSON.parse_string(_bridge.get_safe_area_json())
-		if css_parsed is Dictionary:
-			_safe_css = css_parsed
-		var metrics_parsed: Variant = JSON.parse_string(_bridge.get_js_metrics_json())
-		if metrics_parsed is Dictionary:
-			var vp: Variant = (metrics_parsed as Dictionary).get("viewport", [])
-			if vp is Array and (vp as Array).size() == 2 and float((vp as Array)[0]) > 0.0 and float((vp as Array)[1]) > 0.0:
-				var area := Vector2(float((vp as Array)[0]), float((vp as Array)[1]))
-				var fitted := ScreenFit.compute(area, Config.get_display_mode())
-				_canvas_scale = Vector2(fitted.size.x / TouchLayout.CANVAS_SIZE.x, fitted.size.y / TouchLayout.CANVAS_SIZE.y)
-				return
-	_canvas_scale = Vector2.ONE
+func _area_options() -> Dictionary:
+	if test_size_override != Vector2.ZERO:
+		_safe_css = {
+			"left": float(test_safe_css_override.get("left", 0.0)),
+			"top": float(test_safe_css_override.get("top", 0.0)),
+			"right": float(test_safe_css_override.get("right", 0.0)),
+			"bottom": float(test_safe_css_override.get("bottom", 0.0)),
+		}
+		var video := test_video_rect_override
+		if video.size.x <= 0.0 or video.size.y <= 0.0:
+			video = PlayerLayout.video_rect(test_size_override, _safe_css, Vector2.ZERO, {}, "core")
+		return { "size": test_size_override, "insets": _safe_css, "video_rect": video }
+	var insets := {
+		"left": float(Ui.insets.get("left", 0.0)),
+		"top": float(Ui.insets.get("top", 0.0)),
+		"right": float(Ui.insets.get("right", 0.0)),
+		"bottom": float(Ui.insets.get("bottom", 0.0)),
+	}
+	_safe_css = insets.duplicate()
+	var video_rect := _area_video_rect
+	if video_rect.size.x <= 0.0 or video_rect.size.y <= 0.0:
+		video_rect = PlayerLayout.video_rect(Ui.size, insets, Vector2.ZERO, {}, "core")
+	return { "size": Ui.size, "insets": insets, "video_rect": video_rect }
 
 
 func _rebuild_layout(force: bool) -> void:
-	_read_safe_area()
-	var insets_canvas := TouchLayout.canvas_insets(_safe_css, _canvas_scale)
+	var options := _area_options()
+	var area_size: Vector2 = options["size"]
+	var ins: Dictionary = options["insets"]
+	var video: Rect2 = options["video_rect"]
 	var opacity := Config.get_touch_opacity()
 	var scale_percent := Config.get_touch_scale()
-	var signature := "%s|%d|%d|%.1f,%.1f,%.1f,%.1f" % [
-		_system, opacity, scale_percent,
-		float(insets_canvas.get("left", 0.0)), float(insets_canvas.get("top", 0.0)),
-		float(insets_canvas.get("right", 0.0)), float(insets_canvas.get("bottom", 0.0)),
+	var signature := "%s|%d|%d|%.1fx%.1f|%.1f,%.1f,%.1f,%.1f|%.1f,%.1f,%.1f,%.1f" % [
+		_system, opacity, scale_percent, area_size.x, area_size.y,
+		float(ins.get("left", 0.0)), float(ins.get("top", 0.0)), float(ins.get("right", 0.0)), float(ins.get("bottom", 0.0)),
+		video.position.x, video.position.y, video.size.x, video.size.y,
 	]
 	if not force and signature == _layout_signature:
 		return
 	_layout_signature = signature
-	_layout = TouchLayout.build(_system, opacity, scale_percent, insets_canvas)
+	_layout = TouchLayout.build(_system, opacity, scale_percent, options)
 	# Drop presses for buttons that no longer exist on this layout.
 	for retro: Variant in _pressed.keys():
 		if TouchLayout.button_for_libretro(_layout, int(retro)).is_empty():
@@ -118,8 +131,12 @@ func _rebuild_layout(force: bool) -> void:
 	queue_redraw()
 
 
+func _on_ui_changed() -> void:
+	_rebuild_layout(true)
+
+
 func _on_config_changed(key: String) -> void:
-	if key == "touch_opacity" or key == "touch_scale" or key == "display_mode" or key == "touch_controls" or key == "touch_haptics":
+	if key == "touch_opacity" or key == "touch_scale" or key == "touch_controls" or key == "touch_haptics" or key == "aspect_mode":
 		_rebuild_layout(true)
 
 
@@ -317,17 +334,18 @@ func _draw() -> void:
 		var id := str(button.get("id", ""))
 		var group := str(button.get("group", ""))
 		var pressed := _is_button_pressed(id, button)
-		var fill: Color = _alpha(MimiPalette.ACCENT, 0.88 * opacity) if pressed else _alpha(MimiPalette.SLATE, 0.58 * opacity)
-		var border: Color = _alpha(MimiPalette.WHITE, 0.95 * opacity) if pressed else _alpha(MimiPalette.STEEL, 0.9 * opacity)
-		var text_color: Color = _alpha(MimiPalette.INK, minf(1.0, 0.95 + (1.0 - opacity) * 0.2)) if pressed else _alpha(MimiPalette.PAPER, 0.95 * opacity)
+		var fill_alpha := clampf(0.35 + 0.65 * opacity, 0.5, 1.0)
+		var fill: Color = _alpha(MimiPalette.ACCENT, 0.95 * opacity) if pressed else _alpha(MimiPalette.SLATE, fill_alpha)
+		var border: Color = _alpha(MimiPalette.WHITE, 0.98 * opacity) if pressed else _alpha(MimiPalette.STEEL, 0.98 * opacity)
+		var text_color: Color = _alpha(MimiPalette.INK, minf(1.0, 0.95 + (1.0 - opacity) * 0.2)) if pressed else _alpha(MimiPalette.PAPER, 1.0)
 		if group == "face" or group == "dpad":
 			var center := rect.position + rect.size * 0.5
 			var radius := minf(rect.size.x, rect.size.y) * 0.5 - 1.0
 			draw_circle(center, radius, fill)
-			draw_arc(center, radius, 0.0, TAU, 24, border, 1.5, false)
+			draw_arc(center, radius, 0.0, TAU, 32, border, 2.0, true)
 		else:
 			draw_rect(rect, fill, true)
-			draw_rect(rect.grow(-0.75), border, false, 1.5)
+			draw_rect(rect.grow(-1.0), border, false, 2.0)
 		if group == "dpad":
 			_draw_dpad_arrow(rect, id, text_color)
 			continue
@@ -337,6 +355,8 @@ func _draw() -> void:
 		var font_size := MimiThemeFactory.SMALL_FONT_SIZE
 		if group == "face" or group == "shoulder":
 			font_size = MimiThemeFactory.FONT_SIZE
+		if group == "meta":
+			font_size = MimiThemeFactory.SMALL_FONT_SIZE
 		var text_width := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
 		var pos := Vector2(rect.position.x + (rect.size.x - text_width) * 0.5, rect.position.y + (rect.size.y - font.get_height(font_size)) * 0.5 + font.get_ascent(font_size))
 		draw_string(font, pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, text_color)
@@ -351,7 +371,7 @@ func _is_button_pressed(id: String, button: Dictionary) -> bool:
 
 func _draw_dpad_arrow(rect: Rect2, id: String, color: Color) -> void:
 	var center := rect.position + rect.size * 0.5
-	var half := minf(rect.size.x, rect.size.y) * 0.22
+	var half := minf(rect.size.x, rect.size.y) * 0.24
 	var points := PackedVector2Array()
 	match id:
 		"up":
@@ -378,7 +398,7 @@ func get_ui_state() -> Dictionary:
 		"active_touch_count": get_active_touch_count(),
 		"visible": visible,
 		"safe_css": _safe_css.duplicate(),
-		"canvas_scale": _canvas_scale,
+		"video_rect": _area_video_rect,
 		"haptic_count": _haptic_count,
 		"test_force_active": test_force_active,
 	}

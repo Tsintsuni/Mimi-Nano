@@ -48,7 +48,8 @@ async function main() {
 		checks.equal(manifestResp.json.name, "Mimi Nano", "manifest name");
 		checks.equal(manifestResp.json.short_name, "Mimi Nano", "manifest short_name");
 		checks.equal(manifestResp.json.display, "standalone", "manifest display standalone");
-		checks.equal(manifestResp.json.orientation, "landscape", "manifest orientation landscape");
+		checks.equal(manifestResp.json.orientation, "any", "manifest orientation any (portrait + landscape)");
+		checks.equal(manifestResp.json.id, "./", "manifest has a stable id");
 		checks.ok((manifestResp.json.icons || []).length >= 3, "manifest lists icons (" + (manifestResp.json.icons || []).length + ")");
 		checks.ok((manifestResp.json.icons || []).some((i) => (i.purpose || "") === "maskable"), "manifest has a maskable icon");
 		checks.ok(manifestResp.iconStatuses.every((s) => s === 200), "all manifest icons respond 200");
@@ -58,10 +59,14 @@ async function main() {
 		const shell = await page.evaluate(() => ({
 			theme: (document.querySelector('meta[name="theme-color"]') || {}).content || "",
 			bridge: !!document.querySelector('script[src="mimi_bridge.js"]'),
-			css: !!document.querySelector('link[href="mimi.css"]')
+			css: !!document.querySelector('link[href="mimi.css"]'),
+			viewport: (document.querySelector('meta[name="viewport"]') || {}).content || "",
+			apple: (document.querySelector('meta[name="apple-mobile-web-app-capable"]') || {}).content || ""
 		}));
 		checks.equal(shell.theme, "#ff8a2b", "theme-color is accent orange");
 		checks.ok(shell.bridge && shell.css, "head include loaded bridge and css");
+		checks.ok(/viewport-fit=cover/.test(shell.viewport), "viewport meta opts into safe-area insets (viewport-fit=cover)");
+		checks.equal(shell.apple, "yes", "apple-mobile-web-app-capable meta present");
 
 		// Service worker + precache (install can take a while for core modules).
 		const swReady = await page.evaluate(async () => {

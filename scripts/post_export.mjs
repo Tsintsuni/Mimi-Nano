@@ -84,32 +84,75 @@ for (const id of CORE_IDS) {
 	}
 }
 
-// ---- 4. Verify head include landed --------------------------------------
-const html = fs.readFileSync(path.join(webDir, "index.html"), "utf8");
+// ---- 4. Verify head include landed + patch viewport/meta ----------------
+let html = fs.readFileSync(path.join(webDir, "index.html"), "utf8");
 if (!html.includes("mimi_bridge.js")) fail("index.html is missing <script src=\"mimi_bridge.js\"> (check html/head_include)");
 if (!html.includes("mimi.css")) fail("index.html is missing mimi.css link (check html/head_include)");
 if (!/rel="manifest"/.test(html)) fail("index.html is missing manifest link");
+// Safe-area insets (camera cutout, gesture bar) are only reported when the
+// viewport meta opts into the full display; the responsive UI pads itself by
+// Ui.insets. Also add the installable web-app meta tags.
+const viewportMeta = /<meta\s+name="viewport"\s+content="[^"]*"\s*\/?>/;
+if (!viewportMeta.test(html)) fail("index.html has no viewport meta to patch");
+html = html.replace(
+	viewportMeta,
+	'<meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">'
+);
+if (!/name="apple-mobile-web-app-capable"/.test(html)) {
+	html = html.replace(
+		"</head>",
+		'<meta name="apple-mobile-web-app-capable" content="yes">' +
+		'<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">' +
+		'<meta name="color-scheme" content="dark">' +
+		"</head>"
+	);
+}
+if (!/name="google"/.test(html)) {
+	// Suppress Chrome's "Translate this page?" prompt (and its dismiss tap)
+	// in browser tabs and in the installed standalone PWA. The UI is already
+	// localized by Mimi itself.
+	html = html.replace("</head>", '<meta name="google" content="notranslate">' + "</head>");
+}
+if (!/viewport-fit=cover/.test(html)) fail("index.html viewport meta lacks viewport-fit=cover");
+fs.writeFileSync(path.join(webDir, "index.html"), html);
 
 // ---- 5. Patch manifest ---------------------------------------------------
 const manifestPath = path.join(webDir, "index.manifest.json");
 const manifest = readJson(manifestPath);
+manifest.id = "./";
 manifest.short_name = "Mimi Nano";
 manifest.name = "Mimi Nano";
-if (!manifest.scope) manifest.scope = "./";
-if (!manifest.start_url) manifest.start_url = "./index.html";
+manifest.scope = "./";
+manifest.start_url = "./index.html";
+manifest.display = "standalone";
+// The responsive UI works in both orientations; never lock the installed app
+// to landscape.
+manifest.orientation = "any";
 manifest.theme_color = "#ff8a2b";
 manifest.background_color = "#12141c";
 manifest.description = "Mimi Nano - a lightweight web libretro frontend (NES, SNES, GB/GBC, GBA).";
+manifest.lang = "en";
+manifest.categories = ["games", "entertainment"];
 const icons = Array.isArray(manifest.icons) ? manifest.icons : [];
 const ensureIcon = (src, sizes, purpose) => {
 	if (!icons.some((i) => i.src === src && (i.purpose || "any") === purpose)) {
 		icons.push({ src, sizes, type: "image/png", purpose });
 	}
 };
+ensureIcon("icons/icon_144.png", "144x144", "any");
 ensureIcon("icons/icon_192.png", "192x192", "any");
 ensureIcon("icons/icon_512.png", "512x512", "any");
 ensureIcon("icons/icon_maskable_512.png", "512x512", "maskable");
-manifest.icons = icons;
+// Use only the icons rasterized from icon.svg (scripts/make_icons.py). Godot's
+// generated index.<size>.png copies come from its import cache and could be
+// stale after icon changes; the manifest must always point at our files.
+manifest.icons = [
+	{ src: "icons/icon_144.png", sizes: "144x144", type: "image/png", purpose: "any" },
+	{ src: "icons/icon_192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+	{ src: "icons/icon_512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+	{ src: "icons/icon_maskable_512.png", sizes: "512x512", type: "image/png", purpose: "maskable" }
+].filter((icon) => fs.existsSync(path.join(webDir, String(icon.src))));
+if (manifest.icons.length < 3) fail("manifest icons missing after export");
 fs.writeFileSync(manifestPath, JSON.stringify(manifest));
 // Validate required icons exist on disk.
 for (const icon of manifest.icons) {

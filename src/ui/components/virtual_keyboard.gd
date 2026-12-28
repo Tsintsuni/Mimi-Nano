@@ -1,39 +1,44 @@
 ﻿extends Control
 
-## On-screen full-canvas keyboard used to enter ROM/cores paths.
+## Responsive on-screen keyboard used for search and path entry.
 ## Controller: D-pad/stick moves the highlighted key, A types it, Start
 ## accepts and B cancels. Keyboard: type directly, Enter accepts, Esc cancels.
-## Touch: tap keys and the on-screen buttons.
+## Touch: tap keys and the on-screen buttons. The panel fills the safe area;
+## the 10-column key grid, special buttons and Cancel/Accept buttons scale
+## to the window in portrait and landscape.
 
 signal path_accepted(path: String)
 signal cancelled
 
 const KeyboardModelScript = preload("res://src/ui/models/keyboard_model.gd")
 const NavRepeat = preload("res://src/ui/models/nav_repeat.gd")
+const TextFit = preload("res://src/ui/models/text_fit.gd")
 const KEY_COLUMNS := 10
-const KEY_WIDTH := 42.0
-const KEY_HEIGHT := 22.0
-const KEY_GAP := 3.0
-const GRID_LEFT := 4.0
+const KEY_GAP := 4.0
 
 var model = KeyboardModelScript.new()
 var _nav := NavRepeat.new()
 
 var _panel: PanelContainer
+var _column: VBoxContainer
 var _preview_panel: PanelContainer
 var _preview_label: Label
 var _keys_area: Control
 var _key_buttons: Array[Button] = []
+var _specials_grid: GridContainer
 var _shift_button: Button
 var _symbols_button: Button
 var _space_button: Button
 var _backspace_button: Button
 var _clear_button: Button
+var _actions_grid: GridContainer
 var _cancel_button: Button
 var _accept_button: Button
 var _hint_label: Label
 var _title_label: Label
 var _previous_focus: Control
+var _key_size := Vector2(40, 44)
+var _key_origin_x := 0.0
 
 
 func _init() -> void:
@@ -46,6 +51,7 @@ func _init() -> void:
 func _ready() -> void:
 	InputMode.mode_changed.connect(_on_mode_changed)
 	Locale.locale_changed.connect(_on_locale_changed)
+	Ui.changed.connect(_apply_layout)
 
 
 func open(initial_text: String, return_focus: Control = null) -> void:
@@ -54,6 +60,7 @@ func open(initial_text: String, return_focus: Control = null) -> void:
 		_previous_focus = get_viewport().gui_get_focus_owner()
 	model.load_text(initial_text)
 	_nav.reset()
+	_apply_layout()
 	visible = true
 	_sync_all()
 
@@ -70,97 +77,179 @@ func _build() -> void:
 	add_child(dim)
 
 	_panel = PanelContainer.new()
-	_panel.position = Vector2(8, 30)
-	_panel.size = Vector2(464, 208)
 	add_child(_panel)
 
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 3)
-	_panel.add_child(column)
+	_column = VBoxContainer.new()
+	_column.add_theme_constant_override("separation", 6)
+	_panel.add_child(_column)
 
 	_title_label = Label.new()
 	_title_label.add_theme_color_override("font_color", MimiPalette.ACCENT)
-	column.add_child(_title_label)
+	MimiThemeFactory.style_title(_title_label, MimiThemeFactory.TITLE_FONT_SIZE)
+	_column.add_child(_title_label)
 
 	_preview_panel = PanelContainer.new()
-	_preview_panel.custom_minimum_size = Vector2(0, 20)
-	_preview_panel.add_theme_stylebox_override("panel", MimiThemeFactory.flat_box(MimiPalette.INK, MimiPalette.STEEL, 1, 4))
-	column.add_child(_preview_panel)
+	_preview_panel.custom_minimum_size = Vector2(0, 36)
+	_preview_panel.add_theme_stylebox_override("panel", MimiThemeFactory.flat_box(MimiPalette.INK, MimiPalette.STEEL, 1, 6))
+	_column.add_child(_preview_panel)
 
 	_preview_label = Label.new()
 	_preview_label.clip_text = true
 	_preview_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_preview_label.add_theme_color_override("font_color", MimiPalette.PAPER)
+	_preview_label.add_theme_font_size_override("font_size", MimiThemeFactory.FONT_SIZE)
 	_preview_panel.add_child(_preview_label)
 
 	_keys_area = Control.new()
-	_keys_area.custom_minimum_size = Vector2(0, 3 * KEY_HEIGHT + 2 * KEY_GAP)
 	_keys_area.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	column.add_child(_keys_area)
+	_keys_area.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_column.add_child(_keys_area)
 
 	for row in 3:
 		for col_index in KEY_COLUMNS:
-			var button := _make_button("", Vector2(KEY_WIDTH, KEY_HEIGHT))
-			button.position = Vector2(GRID_LEFT + col_index * (KEY_WIDTH + KEY_GAP), row * (KEY_HEIGHT + KEY_GAP))
-			button.size = Vector2(KEY_WIDTH, KEY_HEIGHT)
+			var button := _make_button("", Vector2(40, 44), true)
 			button.pressed.connect(_on_key_button_pressed.bind(button))
 			_keys_area.add_child(button)
 			_key_buttons.append(button)
 
-	var specials := HBoxContainer.new()
-	specials.alignment = BoxContainer.ALIGNMENT_CENTER
-	specials.add_theme_constant_override("separation", 4)
-	column.add_child(specials)
+	_specials_grid = GridContainer.new()
+	_specials_grid.columns = 5
+	_specials_grid.add_theme_constant_override("h_separation", 4)
+	_specials_grid.add_theme_constant_override("v_separation", 4)
+	_column.add_child(_specials_grid)
 
-	_shift_button = _make_button("", Vector2(60, KEY_HEIGHT))
+	_shift_button = _make_button("", Vector2(0, 44), false)
 	_shift_button.pressed.connect(_on_shift_pressed)
-	specials.add_child(_shift_button)
+	_specials_grid.add_child(_shift_button)
 
-	_symbols_button = _make_button("", Vector2(48, KEY_HEIGHT))
+	_symbols_button = _make_button("", Vector2(0, 44), false)
 	_symbols_button.pressed.connect(_on_symbols_pressed)
-	specials.add_child(_symbols_button)
+	_specials_grid.add_child(_symbols_button)
 
-	_space_button = _make_button("", Vector2(120, KEY_HEIGHT))
+	_space_button = _make_button("", Vector2(0, 44), false)
 	_space_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_space_button.pressed.connect(_on_space_pressed)
-	specials.add_child(_space_button)
+	_specials_grid.add_child(_space_button)
 
-	_backspace_button = _make_button("", Vector2(64, KEY_HEIGHT))
+	_backspace_button = _make_button("", Vector2(0, 44), false)
 	_backspace_button.pressed.connect(_on_backspace_pressed)
-	specials.add_child(_backspace_button)
+	_specials_grid.add_child(_backspace_button)
 
-	_clear_button = _make_button("", Vector2(64, KEY_HEIGHT))
+	_clear_button = _make_button("", Vector2(0, 44), false)
 	_clear_button.pressed.connect(_on_clear_pressed)
-	specials.add_child(_clear_button)
+	_specials_grid.add_child(_clear_button)
 
-	var actions := HBoxContainer.new()
-	actions.alignment = BoxContainer.ALIGNMENT_CENTER
-	actions.add_theme_constant_override("separation", 12)
-	column.add_child(actions)
+	_actions_grid = GridContainer.new()
+	_actions_grid.columns = 2
+	_actions_grid.add_theme_constant_override("h_separation", 8)
+	_actions_grid.add_theme_constant_override("v_separation", 6)
+	_column.add_child(_actions_grid)
 
-	_cancel_button = _make_button("", Vector2(120, 24))
+	_cancel_button = _make_button("", Vector2(0, 48), false)
+	_cancel_button.add_theme_font_size_override("font_size", MimiThemeFactory.FONT_SIZE)
 	_cancel_button.pressed.connect(_finish_cancelled)
-	actions.add_child(_cancel_button)
+	_actions_grid.add_child(_cancel_button)
 
-	_accept_button = _make_button("", Vector2(120, 24))
+	_accept_button = _make_button("", Vector2(0, 48), false)
+	_accept_button.add_theme_font_size_override("font_size", MimiThemeFactory.FONT_SIZE)
 	_accept_button.pressed.connect(_finish_accepted)
-	actions.add_child(_accept_button)
+	_actions_grid.add_child(_accept_button)
 
 	_hint_label = Label.new()
 	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hint_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	# Wrapped manually with TextFit (Label autowrap in a VBox inflates the
+	# panel to hundreds of pixels at zero width).
+	_hint_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_hint_label.add_theme_color_override("font_color", MimiPalette.MIST)
-	column.add_child(_hint_label)
+	_hint_label.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
+	_column.add_child(_hint_label)
 
 
-func _make_button(label_text: String, min_size: Vector2) -> Button:
+func _make_button(label_text: String, min_size: Vector2, is_key: bool) -> Button:
 	var button := Button.new()
 	button.text = label_text
 	button.focus_mode = Control.FOCUS_NONE
 	button.custom_minimum_size = min_size
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.clip_text = true
 	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	button.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
+	button.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE if not is_key else MimiThemeFactory.FONT_SIZE)
 	return button
+
+
+## Responsive panel + key grid sizing. Portrait: narrower 10-column keys and
+## a 3-column specials grid (2 rows); landscape: wider keys and one specials
+## row; compact landscape hides the title and hint to keep everything visible.
+func _apply_layout() -> void:
+	if _panel == null:
+		return
+	var content := Ui.content_rect(6.0)
+	var portrait := Ui.is_portrait()
+	var compact := Ui.is_short() and not portrait
+	_panel.position = content.position
+	_panel.size = content.size
+	var inner_w := maxf(120.0, content.size.x - 24.0)
+	var inner_h := maxf(120.0, content.size.y - 24.0)
+	_title_label.visible = not compact
+	_hint_label.visible = not compact
+	_preview_panel.custom_minimum_size = Vector2(0, 24 if compact else (36 if portrait else 34))
+	_specials_grid.columns = 5 if not portrait else 3
+	var specials_rows := 1 if not portrait else 2
+	var spec_h := 44.0 if compact else (46.0 if portrait else 48.0)
+	var action_h := 44.0 if compact else (52.0 if portrait else 48.0)
+	var fixed_h := 0.0
+	var hint_h := 0.0
+	if not compact:
+		fixed_h += 20.0 + 6.0 # title
+		fixed_h += (24.0 if compact else 36.0) + 6.0 # preview
+		var wrapped := TextFit.wrap_text(_hint_text(), inner_w, MimiThemeFactory.SMALL_FONT_SIZE)
+		_hint_label.text = wrapped
+		var hint_lines := wrapped.count("\n") + 1
+		hint_h = float(hint_lines) * float(MimiThemeFactory.SMALL_FONT_SIZE) + 4.0
+		fixed_h += hint_h
+	if _specials_grid.columns == 3:
+		fixed_h += float(specials_rows) * spec_h + 4.0
+	else:
+		fixed_h += spec_h
+	fixed_h += action_h + 18.0 # actions + separations
+	# Key area height.
+	var key_space := inner_h - fixed_h
+	var key_h := floorf((key_space - 2.0 * KEY_GAP) / 3.0)
+	key_h = clampf(key_h, 34.0, 64.0 if portrait else 58.0)
+	var key_w := floorf((inner_w - float(KEY_COLUMNS - 1) * KEY_GAP) / float(KEY_COLUMNS))
+	key_w = clampf(key_w, 24.0, 96.0)
+	_key_size = Vector2(key_w, key_h)
+	var grid_w := float(KEY_COLUMNS) * key_w + float(KEY_COLUMNS - 1) * KEY_GAP
+	_key_origin_x = floorf((inner_w - grid_w) * 0.5)
+	_keys_area.custom_minimum_size = Vector2(inner_w, 3.0 * key_h + 2.0 * KEY_GAP)
+	_keys_area.size = Vector2(inner_w, 3.0 * key_h + 2.0 * KEY_GAP)
+	_column.custom_minimum_size = Vector2(inner_w, 0.0)
+	_specials_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_actions_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for button: Button in [_shift_button, _symbols_button, _space_button, _backspace_button, _clear_button]:
+		button.custom_minimum_size = Vector2(0, spec_h)
+	for button: Button in [_cancel_button, _accept_button]:
+		button.custom_minimum_size = Vector2(0, action_h)
+	_column.add_theme_constant_override("separation", 3 if compact else 6)
+	_layout_keys()
+
+
+func _layout_keys() -> void:
+	var rows := model.get_rows()
+	for slot in _key_buttons.size():
+		var button := _key_buttons[slot]
+		var row_index := slot / KEY_COLUMNS
+		var col_index := slot % KEY_COLUMNS
+		if row_index >= rows.size():
+			continue
+		var count: int = (rows[row_index] as Array).size()
+		var offset := floori(float(KEY_COLUMNS - count) * 0.5)
+		var x := _key_origin_x + float(col_index + offset) * (_key_size.x + KEY_GAP)
+		var y := float(row_index) * (_key_size.y + KEY_GAP)
+		button.position = Vector2(x, y)
+		button.size = _key_size
+		button.custom_minimum_size = _key_size
 
 
 func _input(event: InputEvent) -> void:
@@ -304,7 +393,7 @@ func _finish(accepted: bool) -> void:
 	var entered: String = model.text
 	var target := _previous_focus
 	_previous_focus = null
-	if target != null and is_instance_valid(target) and target.is_inside_tree() and target.is_visible_in_tree():
+	if target != null and is_instance_valid(target) and target.is_inside_tree() and target.is_visible_in_tree() and target.focus_mode != Control.FOCUS_NONE:
 		target.grab_focus()
 	if accepted:
 		path_accepted.emit(entered)
@@ -327,6 +416,7 @@ func _refresh_layer() -> void:
 	_refresh_keys()
 	_refresh_special_buttons()
 	_refresh_preview()
+	_layout_keys()
 
 
 func _refresh_keys() -> void:
@@ -386,7 +476,7 @@ func _refresh_preview() -> void:
 	var font := _preview_label.get_theme_font("font")
 	var max_width := _preview_panel.size.x - 12.0
 	if max_width <= 24.0:
-		max_width = 428.0
+		max_width = 380.0
 	var shown := _fit_tail(model.text + "_", max_width, font)
 	_preview_label.text = shown
 
@@ -403,14 +493,21 @@ static func _fit_tail(raw: String, max_width: float, font: Font) -> String:
 	return prefix + raw.substr(cut)
 
 
-func _refresh_hint() -> void:
+func _hint_text() -> String:
 	match InputMode.mode:
 		InputMode.Device.CONTROLLER:
-			_hint_label.text = Locale.t("keyboard.hint_controller")
+			return Locale.t("keyboard.hint_controller")
 		InputMode.Device.KEYBOARD:
-			_hint_label.text = Locale.t("keyboard.hint_keyboard")
+			return Locale.t("keyboard.hint_keyboard")
 		_:
-			_hint_label.text = Locale.t("keyboard.hint_touch")
+			return Locale.t("keyboard.hint_touch")
+
+
+func _refresh_hint() -> void:
+	if _panel != null and _panel.is_inside_tree():
+		_apply_layout()
+	else:
+		_hint_label.text = _hint_text()
 
 
 func _on_mode_changed(_mode: int) -> void:

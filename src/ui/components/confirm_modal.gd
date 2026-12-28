@@ -9,8 +9,11 @@ signal cancelled
 
 const MimiModal = preload("res://src/ui/components/mimi_modal.gd")
 const ActionHints = preload("res://src/ui/components/action_hints.gd")
+const TextFit = preload("res://src/ui/models/text_fit.gd")
 
-var modal: Control
+var modal: MimiModal
+var _title_plain := ""
+var _body_plain := ""
 var _title: Label
 var _body: Label
 var _confirm_button: Button
@@ -25,18 +28,23 @@ func _init() -> void:
 	modal = MimiModal.new()
 	modal.configure(Rect2(84, 56, 312, 150))
 	add_child(modal)
+	Ui.changed.connect(_relayout)
 	var column: VBoxContainer = modal.content
+	column.add_theme_constant_override("separation", 8)
 	_title = Label.new()
 	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_title.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_title.add_theme_color_override("font_color", MimiPalette.ACCENT)
 	MimiThemeFactory.style_title(_title)
 	column.add_child(_title)
 	_body = Label.new()
 	_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_body.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_body.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_body.add_theme_color_override("font_color", MimiPalette.PAPER)
+	MimiThemeFactory.style_body(_body, MimiThemeFactory.BODY_FONT_SIZE)
 	column.add_child(_body)
 	var actions := HBoxContainer.new()
 	actions.add_theme_constant_override("separation", 4)
@@ -64,18 +72,43 @@ func _init() -> void:
 
 func _make_button() -> Button:
 	var button := Button.new()
-	button.custom_minimum_size = Vector2(0, 20)
+	button.custom_minimum_size = Vector2(0, MimiThemeFactory.BUTTON_HEIGHT)
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	button.clip_text = true
 	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	return button
 
 
+func _relayout() -> void:
+	if modal == null:
+		return
+	# Wrap title/body into explicit lines (autowrap labels in a container report
+	# a huge minimum height at zero width and inflate the panel off-screen).
+	var width := clampf(Ui.size.x * 0.84, 300.0, 560.0)
+	width = minf(width, Ui.content_rect(12.0).size.x)
+	var inner := width - 24.0
+	_title.text = TextFit.wrap_text(_title_plain, inner, MimiThemeFactory.TITLE_FONT_SIZE)
+	_body.text = TextFit.wrap_text(_body_plain, inner, MimiThemeFactory.BODY_FONT_SIZE)
+	modal.fit_to_ui(0.84, 0.56, 300.0, 560.0)
+	# Confirm buttons sit side by side; shrink their copy to 11px only when a
+	# narrow portrait modal cannot fit the longest labels at body size.
+	var half := (inner - 4.0) * 0.5
+	var font_size := MimiThemeFactory.FONT_SIZE
+	for text_now: String in [_confirm_button.text, _cancel_button.text]:
+		if text_now.length() * font_size > half - 12.0:
+			font_size = MimiThemeFactory.SMALL_FONT_SIZE
+	if _confirm_button.text.length() * font_size > half - 10.0 or _cancel_button.text.length() * font_size > half - 10.0:
+		font_size = 10
+	_confirm_button.add_theme_font_size_override("font_size", font_size)
+	_cancel_button.add_theme_font_size_override("font_size", font_size)
+
+
 func ask(title_text: String, body_text: String, confirm_text: String, return_focus: Control = null) -> void:
-	_title.text = title_text
-	_body.text = body_text
+	_title_plain = title_text
+	_body_plain = body_text
 	_confirm_button.text = confirm_text
 	_cancel_button.text = Locale.t("common.cancel")
+	_relayout()
 	visible = true
 	modal.open(return_focus)
 	_cancel_button.grab_focus()

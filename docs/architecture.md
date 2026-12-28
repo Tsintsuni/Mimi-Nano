@@ -290,21 +290,32 @@ keeps `errors` for `pollSessionEvents`.
   live core options, shader panel, confirm modal, touch gamepad with per-system
   layout, `request_back()` for Android back, `on_app_hidden()` auto-pause,
   `get_audio_stats()` / `get_debug_summary()` for tests.
-- `App`: 480x270 SubViewport shell, theme, `GameSurface` + `GamePostProcess`,
-  home backdrop holder (no box-art/ArtSurface layer - title cards only),
-  screen routing (home/settings/controller_settings/core_settings/player),
-  capture harness (`MIMI_CAPTURE_*`), debug state publisher (`setDebugState`
-  every 0.25 s when changed), `?mimi_debug=1` overlay, IDBFS boot probe
-  (`user://probe_boot.json` counter when `mimi_test=1`), visibility polling
-  (auto-pause + wake lock), back-request polling -> current screen
+- `Ui` autoload (`src/autoload/ui.gd`): responsive window model. Reads the
+  JS metrics (`MimiBridge.getJsMetrics()`: viewport CSS px, dpr, safe-area
+  insets, `screen_size`, orientation) and exposes `size`, `insets`, `density`,
+  `physical`, `safe_rect()`, `content_rect()`, `is_portrait`, `is_landscape`,
+  `is_short` (< 360 high), `is_narrow` (< 560 wide), emitting `changed` on
+  resize/orientation changes. All screens lay out in these CSS-px logical
+  units; `App` renders the UI SubViewport at physical resolution with
+  `size_2d_override` = CSS px (`size_2d_override_stretch` true) over the
+  window-resolution `GameSurface`.
+- `App`: responsive UI SubViewport + theme, `GameSurface` + `GamePostProcess`,
+  home backdrop holder (no box-art layer - title cards only), screen routing
+  (home/settings/controller_settings/core_settings/player), capture harness
+  (`MIMI_CAPTURE_*`), debug state publisher (`setDebugState` every 0.25 s when
+  changed), `?mimi_debug=1` overlay, IDBFS boot probe (`user://probe_boot.json`
+  counter when `mimi_test=1`), visibility polling (auto-pause + wake lock),
+  back-request polling -> current screen
   `request_back()`/`_pop_screen()`, `JavaScriptBridge.pwa_update_available`
   flag, wake lock state.
-- `TouchLayout` pure model + `TouchGamepad` component: per-system layouts,
-  safe-area insets in canvas units, scale 80..130 clamped per cluster to avoid
-  overlap, opacity 30..100, multi-touch by finger index, sliding, haptics on
-  new press (`Config.touch_haptics` via `MimiBridge.vibrate(8)`), pause emits
-  `pause_requested` after state is consistent; `PauseMenu` ignores activations
-  for 220 ms after opening so the MENU touch release cannot hit Resume.
+- `TouchLayout` pure model + `TouchGamepad` component: orientation-aware
+  layouts (landscape overlay around the video / portrait deck below the
+  aspect-fit video band via `PlayerLayout`), safe-area insets in CSS px,
+  scale 80..130, opacity 30..100, multi-touch by finger index, sliding,
+  haptics on new press (`Config.touch_haptics` via `MimiBridge.vibrate(8)`),
+  pause emits `pause_requested` after state is consistent; `PauseMenu`
+  ignores activations for 220 ms after opening so the MENU touch release
+  cannot hit Resume.
 - `InputMode`: ignores Godot's emulated mouse events from touch
   (`device == -1`) so `touch_active` stays true and the auto touch gamepad
   stays visible.
@@ -318,14 +329,13 @@ keeps `errors` for `pollSessionEvents`.
 - `CoreSettings`: lists the four catalog cores with cached definition counts;
   opens `CoreOptionsPanel.open_static`; empty cache shows the localized
   "launch a game with X once" hint.
-- Touch layout geometry summary (canvas units, base at 100%): D-pad 3x3 grid
-  of 40px cells bottom-left (8px margin); face cluster bottom-right (SNES
-  3x3 diamond 40px cells; NES/GB/GBA two 44px buttons, A raised 16px);
-  shoulders L/R top corners 92x40 (SNES/GBA, scaled up to 130% capped by
-  vertical room); Pause 40x40 top center; Select/Start 44x44 bottom center
-  (select left of center, start right). Cluster scale is capped so clusters
-  keep a 4px gap to the center pills / shoulder bars at 130% scale and 48px
-  horizontal / 36px vertical safe insets.
+- Touch geometry (CSS px logical, portrait deck): shoulders/pause top row,
+  D-pad 3x3 grid of 64 px cells with a dead center, A/B cluster 74 px face
+  buttons (>= 64 px), Select/Start 128x56 bottom row. Landscape overlay:
+  D-pad 64 px cells left, A/B 74 px right, MENU 96x48 top center, Select/Start
+  84x52/72x52, shoulders 116x52 corners; compact browser landscape (height
+  < 360) keeps every target >= 44 px. Also see the responsive `Ui` section
+  above.
 
 ## Storage
 
@@ -335,7 +345,8 @@ called after writes):
 - `user://config.json` (+ `.bak`): Config autoload. Keys: `locale`,
   `touch_controls` (auto|on|off), `touch_opacity` 30..100 (65), `touch_scale`
   80..130 (100), `touch_haptics` (true), `ui_sound` (off|low|medium|high),
-  `ui_effects`, `body_text_size` 8..10 (9), `display_mode` (pixel|fill|stretch),
+  `ui_effects`, `body_text_size` 11..13 (12), `display_mode` (always
+  `responsive`; legacy `pixel|fill|stretch` sanitize to it),
   `aspect_mode` (core|raw|4:3|16:9), `pause_hint_seen`, `controller_bindings`,
   `core_options`, `recent_games`, `favorite_games`, `shader_default`,
   `shader_profiles`, `flash_guard`. Unknown keys preserved; invalid values fall
@@ -421,16 +432,27 @@ hex), name, title, ext, system, size, addedAt, data: ArrayBuffer}`) and `meta`
   `_180`, `_512`; `ensure_cross_origin_isolation_headers=false`;
   `html/head_include` inline snippet loads `mimi.css` and `mimi_bridge.js`
   (Godot's option is raw text; `web/head_include.html` documents the same
-  snippet).
+  snippet). `icon.svg` at the project root is the orange pixel-art source;
+  `scripts/make_icons.py` rasterizes `icon.png` (256) and
+  `web/icons/icon_{144,180,192,512}.png` + `icon_maskable_512.png` from it.
+  `web/.gdignore` was removed so Godot imports the updated icons.
 - `scripts/post_export.mjs` copies runtime files, icons, offline page and
-  `build/cores/*` into `build/web`, patches the manifest (short_name, scope,
-  theme color, 192 + maskable icons, description), rewrites the generated
+  `build/cores/*` into `build/web`, patches `index.html` (viewport with
+  `viewport-fit=cover`, dark color-scheme, apple-mobile-web-app meta,
+  `<meta name="google" content="notranslate">` to suppress Chrome's
+  translate prompt in tabs and the installed PWA), patches the manifest
+  (`id:"./"`, `start_url:"./index.html"`, `scope:"./"`, name/short_name
+  `Mimi Nano`, `display:"standalone"`, `orientation:"any"`, orange
+  `theme_color:"#ff8a2b"`, dark `background_color:"#12141c"`, curated icon
+  list pointing only at `icons/icon_{144,192,512}.png` and
+  `icons/icon_maskable_512.png`), rewrites the generated
   service worker `CACHED_FILES` to precache the whole app: HTML/JS/wasm/pck,
   audio worklets, runtime JS/CSS, icons, offline page, all core JS+WASM (26
   files), empties `CACHEABLE_FILES`, and patches the navigation lookup so a
   navigation to `/` or `/?query` falls back to `cache.match("index.html")`
   (Godot's stock template only matches the exact request URL, breaking
-  offline reloads of `/`).
+  offline reloads of `/`). Godot's `CACHE_VERSION` changes with each export,
+  so a new build reinstalls the precache and replaces the old cache.
 - `web/mimi_bridge.js` posts `claim` to the active service worker once
   `navigator.serviceWorker.ready` resolves so the first visit becomes
   controlled without an extra reload.
@@ -469,17 +491,48 @@ hex), name, title, ext, system, size, addedAt, data: ArrayBuffer}`) and `meta`
   (`hasTouch`, DPR 2): real touch taps on tabs/cards, multi-touch pitch/face
   buttons, D-pad slide, MENU pause.
 - `window.__mimiTest` does not exist without `?mimi_test=1` (checked by
-  `pwa_smoke`).
+  `pwa_smoke`). Production APIs (`MimiBridge.getDebugState()`,
+  `getJsMetrics()`, `getSessionState()`, `listRoms()`, and the global
+  `window.__mimiSessionSnapshot`) work on every page; the phone installed-PWA
+  test injects a snapshot shim built only from them for the WebAPK page
+  (whose start URL has no `?mimi_test=1`).
+- Responsive E2E on desktop: `tests/e2e/responsive_flow.mjs` drives mobile
+  portrait (411x915-ish) and landscape viewports (817x327 compact and full
+  landscape), checking window-filling UI, >= 48 px touch targets, Home
+  portrait grid / landscape rail, player video band + touch deck vs overlay,
+  rotation mid-game, pause/gallery/rewind/shader/keyboard/settings layouts
+  and English/Spanish fit (79 checks). `tests/e2e/captures.mjs` regenerates
+  the en/es_MX screenshots at 1280x720 and 1920x1200.
 - Real-phone runs (`tests/e2e/phone_lib.mjs`, `phone_matrix.mjs`,
-  `phone_shader.mjs`) attach to the phone's Chrome with
+  `phone_shader.mjs`, `phone_responsive.mjs`, `phone_import_roms.mjs`,
+  `phone_roms.mjs`, `phone_installed.mjs`) attach to the phone's Chrome with
   `chromium.connectOverCDP("http://127.0.0.1:9222")` after
   `adb forward tcp:9222 localabstract:chrome_devtools_remote`; the page is
-  served over `adb reverse tcp:8060 tcp:8060`. Canvas-coordinate taps are
-  mapped to CSS pixels with `getDebugState()`'s Godot-logical `fit_rect` +
-  `viewport` (`sx = innerWidth / viewport[0]`), and Home's
-  `ui.add_button_rect` gives the footer/empty ADD GAMES button rectangle.
+  served over `adb reverse tcp:8060 tcp:8060` (localhost origin) or through a
+  temporary HTTPS tunnel exposing only `build/web` (installed WebAPK +
+  HTTPS-origin library). Because the UI fills the window, UI logical
+  coordinates are CSS pixels and `uiPointPhone`/`tapRect` map directly.
+  `connectPhone()` prefers the matching tab that exposes `__mimiTest`, and
+  brings Chrome browser UI (not the WebAPK host) to the foreground.
   The Android picker is driven with `adb shell input` and `uiautomator dump`
   (Chrome DevTools is unresponsive while DocumentsUI is in front). Files
   copied with `adb push` must be MediaStore-scanned (`content call --uri
   content://media --method scan_file --arg <path>`) before DocumentsUI lists
-  them. See `docs/android-test.md`.
+  them; list rows scroll under the translucent top bar (uiautomator still
+  reports them), so only rows with bounds inside y 395..1282 are tappable and
+  the picker is scrolled with slow short drags (~4 rows) so no row is skipped
+  by fling momentum. See `docs/android-test.md`.
+- `phone_matrix.mjs` (149 checks with the responsive UI, fixtures on
+  localhost) covers 30 s perf per core, touch input, pause/save/gallery/
+  rewind/reset/exit, Settings, airplane-mode offline play and Android back /
+  HOME auto-pause. `phone_responsive.mjs` (34 checks) covers portrait /
+  landscape layout, >= 48 px touch deck, rotation mid-game, overlay sizes,
+  keyboard sizes. `phone_shader.mjs` (12 checks, run with
+  `MIMI_PHONE_ORIENTATION=landscape|portrait`) covers live shader stacks and
+  30 s perf. `phone_import_roms.mjs` imports the 103 `D:\ROM` titles through
+  DocumentsUI multi-select on the HTTPS origin; `phone_roms.mjs` boots every
+  imported title through Home (frames + audio + core + touch pause/exit);
+  `phone_installed.mjs` launches the installed WebAPK from the home-screen
+  icon, verifies standalone/icon/library/rotation, then cuts the network
+  (airplane mode) and cold-starts the installed app from the icon again to
+  play offline.

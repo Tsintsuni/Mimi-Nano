@@ -26,13 +26,17 @@ var _guard_override := "inherit"
 
 var _dim: ColorRect
 var _panel: PanelContainer
+var _column: VBoxContainer
 var _title_label: Label
 var _game_label: Label
 var _scroll: ScrollContainer
 var _list: VBoxContainer
 var _info_label: Label
+var _actions_grid: GridContainer
 var _reset_button: Button
 var _close_button: Button
+var _hints: Label
+var _live_layout := false
 
 
 func _init() -> void:
@@ -44,6 +48,12 @@ func _init() -> void:
 
 func _ready() -> void:
 	Locale.locale_changed.connect(_on_locale_changed)
+	Ui.changed.connect(_on_ui_changed)
+
+
+func _on_ui_changed() -> void:
+	if _panel != null and _panel.is_inside_tree():
+		_apply_layout(_live_layout)
 
 
 func _build() -> void:
@@ -56,81 +66,86 @@ func _build() -> void:
 	add_child(_dim)
 
 	_panel = PanelContainer.new()
-	_panel.position = Vector2(4, 4)
-	_panel.size = Vector2(472, 262)
 	add_child(_panel)
 
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 3)
-	_panel.add_child(column)
+	_column = VBoxContainer.new()
+	_column.add_theme_constant_override("separation", 6)
+	_panel.add_child(_column)
 
 	var header := HBoxContainer.new()
-	header.add_theme_constant_override("separation", 4)
+	header.add_theme_constant_override("separation", 6)
 	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	column.add_child(header)
+	_column.add_child(header)
 
 	_title_label = Label.new()
 	_title_label.add_theme_color_override("font_color", MimiPalette.ACCENT)
+	_title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	header.add_child(_title_label)
-	MimiThemeFactory.style_title(_title_label)
+	MimiThemeFactory.style_title(_title_label, MimiThemeFactory.TITLE_FONT_SIZE)
 
 	_game_label = Label.new()
 	_game_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_game_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_game_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_game_label.clip_text = true
+	_game_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_game_label.add_theme_color_override("font_color", MimiPalette.MIST)
+	_game_label.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
 	header.add_child(_game_label)
 
 	_scroll = ScrollContainer.new()
-	_scroll.custom_minimum_size = Vector2(0, 168)
+	_scroll.custom_minimum_size = Vector2(0, 48)
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	_scroll.follow_focus = true
-	column.add_child(_scroll)
+	_column.add_child(_scroll)
 
 	_list = VBoxContainer.new()
 	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_list.add_theme_constant_override("separation", 2)
+	_list.add_theme_constant_override("separation", 6)
 	_scroll.add_child(_list)
 
 	_info_label = Label.new()
-	# Bound the wrapping width explicitly: an autowrap label at zero width
-	# reports a huge one-word-per-line minimum height and inflates the sheet.
-	_info_label.custom_minimum_size = Vector2(440, 22)
 	_info_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_info_label.clip_text = true
 	_info_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_info_label.max_lines_visible = 2
+	_info_label.custom_minimum_size = Vector2(0, 30)
 	_info_label.add_theme_color_override("font_color", MimiPalette.MIST)
-	column.add_child(_info_label)
+	_info_label.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
+	_column.add_child(_info_label)
 
-	var actions := HBoxContainer.new()
-	actions.add_theme_constant_override("separation", 4)
-	column.add_child(actions)
+	_actions_grid = GridContainer.new()
+	_actions_grid.columns = 2
+	_actions_grid.add_theme_constant_override("h_separation", 6)
+	_actions_grid.add_theme_constant_override("v_separation", 6)
+	_column.add_child(_actions_grid)
 
-	_reset_button = _make_button()
+	_reset_button = _make_button("ResetButton")
 	_reset_button.pressed.connect(reset_profile)
-	actions.add_child(_reset_button)
+	_actions_grid.add_child(_reset_button)
 
-	_close_button = _make_button()
+	_close_button = _make_button("CloseButton")
 	_close_button.pressed.connect(close)
-	actions.add_child(_close_button)
+	_actions_grid.add_child(_close_button)
 
-	var hints := ActionHints.new()
-	hints.custom_minimum_size = Vector2(440, 10)
-	hints.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hints.set_actions([
+	_hints = ActionHints.new()
+	_hints.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hints.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
+	_hints.set_actions([
 		{ "text": "core_options.hint_change", "action": "mimi_accept", "keyboard": "ENTER" },
 		{ "text": "core_options.hint_adjust", "controller": "< >", "keyboard": "LEFT/RIGHT" },
 		{ "text": "action.back", "action": "mimi_back", "keyboard": "ESC" },
 	])
-	column.add_child(hints)
+	_column.add_child(_hints)
 
 
-func _make_button() -> Button:
+func _make_button(node_name: String) -> Button:
 	var button := Button.new()
-	button.custom_minimum_size = Vector2(0, 20)
+	button.name = node_name
+	button.custom_minimum_size = Vector2(0, MimiThemeFactory.BUTTON_HEIGHT)
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	button.clip_text = true
 	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -150,8 +165,8 @@ func open_override(game_key: String, game_title: String, return_focus: Control =
 	_profile = ShaderLibrary.sanitize_profile(_profile, true)
 	visible = true
 	_refresh_texts()
-	_rebuild_rows("")
 	_apply_layout(true)
+	_rebuild_rows("")
 
 
 func open_default(return_focus: Control = null) -> void:
@@ -164,8 +179,8 @@ func open_default(return_focus: Control = null) -> void:
 	_guard_override = "inherit"
 	visible = true
 	_refresh_texts()
-	_rebuild_rows("")
 	_apply_layout(false)
+	_rebuild_rows("")
 
 
 func close() -> void:
@@ -192,15 +207,39 @@ func handle_input(event: InputEvent) -> bool:
 ## the panel without the pause menu's opaque dim overlay. Settings keeps the
 ## full-canvas modal.
 func _apply_layout(live_preview: bool) -> void:
+	_live_layout = live_preview
 	_dim.visible = not live_preview
+	var content := Ui.content_rect(4.0)
+	var portrait := Ui.is_portrait()
+	var compact := Ui.is_short() and not portrait
+	var width := content.size.x
+	var top := content.position.y
 	if live_preview:
-		_scroll.custom_minimum_size = Vector2(0, 48)
-		_panel.position = Vector2(4, 110)
-		_panel.size = Vector2(472, 156)
-	else:
-		_scroll.custom_minimum_size = Vector2(0, 156)
-		_panel.position = Vector2(4, 4)
-		_panel.size = Vector2(472, 262)
+		# Keep the live game frame visible above the sheet: landscape reserves
+		# the top ~40% of the window, portrait leaves the video band (~40%).
+		var fraction := 0.42 if portrait else (0.32 if compact else 0.40)
+		top = maxf(content.position.y, floorf(Ui.size.y * fraction))
+	_panel.position = Vector2(content.position.x, top)
+	_panel.size = Vector2(width, maxf(150.0, content.end.y - top))
+	_actions_grid.columns = 2 if not portrait else 1
+	var btn_h := 44.0 if compact else 48.0
+	_reset_button.custom_minimum_size = Vector2(0, btn_h)
+	_close_button.custom_minimum_size = Vector2(0, btn_h)
+	_scroll.custom_minimum_size = Vector2(0, 44.0 if compact else 56.0)
+	_info_label.custom_minimum_size = Vector2(0, 20.0 if compact else 30.0)
+	_hints.visible = not compact and not Ui.is_narrow()
+	_column.add_theme_constant_override("separation", 4 if compact else 6)
+	_list.add_theme_constant_override("separation", 4 if compact else 6)
+	# Fit footer button labels to their cell at 12px, falling back to 10px.
+	var inner_w := width - 16.0
+	var cell_w := (inner_w - 6.0) * 0.5 if _actions_grid.columns == 2 else inner_w
+	for button: Button in [_reset_button, _close_button]:
+		var font_size := MimiThemeFactory.FONT_SIZE
+		if float(button.text.length()) * float(font_size) > cell_w - 20.0:
+			font_size = MimiThemeFactory.SMALL_FONT_SIZE
+		if float(button.text.length()) * float(font_size) > cell_w - 20.0:
+			font_size = 10
+		button.add_theme_font_size_override("font_size", font_size)
 
 
 func _refresh_texts() -> void:
@@ -281,9 +320,11 @@ func _rebuild_rows(focus_id: String) -> void:
 		_list.remove_child(child)
 		child.queue_free()
 	_scroll.scroll_vertical = 0
+	var compact := Ui.is_short() and not Ui.is_portrait()
+	var row_h := 46.0 if compact else 52.0
 	var scaler: Dictionary = _profile["scaler"]
 	var scaler_row := ChoiceRow.new()
-	scaler_row.custom_minimum_size = Vector2(0, 20)
+	scaler_row.custom_minimum_size = Vector2(0, row_h)
 	scaler_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scaler_row.configure("shader.scaler", _scaler_options(), str(scaler["id"]))
 	scaler_row.selection_changed.connect(apply_scaler)
@@ -296,7 +337,7 @@ func _rebuild_rows(focus_id: String) -> void:
 	for raw_param: Variant in scaler_def.get("params", []):
 		var param: Dictionary = raw_param
 		var row := ChoiceRow.new()
-		row.custom_minimum_size = Vector2(0, 18)
+		row.custom_minimum_size = Vector2(0, row_h)
 		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.configure("shader.param_" + str(param["key"]), _param_options(param), str((scaler["params"] as Dictionary).get(str(param["key"]), param["default"])))
 		row.selection_changed.connect(_on_scaler_param_changed.bind(str(param["key"])))
@@ -310,36 +351,40 @@ func _rebuild_rows(focus_id: String) -> void:
 			var effect: Dictionary = effects[index]
 			var effect_id := str(effect["id"])
 			var definition := ShaderLibrary.effect_by_id(effect_id)
-			var row := HBoxContainer.new()
-			row.add_theme_constant_override("separation", 2)
-			row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			_list.add_child(row)
+			var box := VBoxContainer.new()
+			box.add_theme_constant_override("separation", 4)
+			box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_list.add_child(box)
 			var toggle := Button.new()
-			toggle.custom_minimum_size = Vector2(0, 18)
+			toggle.custom_minimum_size = Vector2(0, row_h)
 			toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			toggle.clip_text = true
 			toggle.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 			toggle.text = "%s: %s" % [Locale.t(str(definition["label_key"])), Locale.t("shader.effect_on" if bool(effect.get("enabled", true)) else "shader.effect_off")]
 			toggle.pressed.connect(toggle_effect.bind(index))
 			SfxFeedback.attach(toggle, "toggle")
-			row.add_child(toggle)
-			var up := _small_button(Locale.t("shader.move_up"))
+			box.add_child(toggle)
+			var tools := HBoxContainer.new()
+			tools.add_theme_constant_override("separation", 4)
+			box.add_child(tools)
+			var up := _small_button(Locale.t("shader.move_up"), compact)
 			up.disabled = index == 0
 			up.pressed.connect(move_effect.bind(index, -1))
-			row.add_child(up)
-			var down := _small_button(Locale.t("shader.move_down"))
+			tools.add_child(up)
+			var down := _small_button(Locale.t("shader.move_down"), compact)
 			down.disabled = index == effects.size() - 1
 			down.pressed.connect(move_effect.bind(index, 1))
-			row.add_child(down)
-			var remove := _small_button(Locale.t("shader.remove"))
+			tools.add_child(down)
+			var remove := _small_button(Locale.t("shader.remove"), compact)
 			remove.pressed.connect(remove_effect.bind(index))
-			row.add_child(remove)
+			tools.add_child(remove)
 			if focus_id == "effect_" + str(index):
 				toggle.call_deferred("grab_focus")
 			for raw_param: Variant in definition.get("params", []):
 				var param: Dictionary = raw_param
 				var param_row := ChoiceRow.new()
-				param_row.custom_minimum_size = Vector2(0, 18)
+				param_row.custom_minimum_size = Vector2(0, row_h)
 				param_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				param_row.configure("shader.param_" + str(param["key"]), _param_options(param), str((effect["params"] as Dictionary).get(str(param["key"]), param["default"])))
 				param_row.selection_changed.connect(set_effect_param.bind(index, str(param["key"])))
@@ -348,7 +393,7 @@ func _rebuild_rows(focus_id: String) -> void:
 					param_row.call_deferred("grab_focus")
 
 		var add_row := ChoiceRow.new()
-		add_row.custom_minimum_size = Vector2(0, 20)
+		add_row.custom_minimum_size = Vector2(0, row_h)
 		add_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		add_row.configure("shader.effects", _available_effect_options(), "")
 		add_row.selection_changed.connect(add_effect)
@@ -358,7 +403,7 @@ func _rebuild_rows(focus_id: String) -> void:
 
 	if not _global_mode:
 		var guard_row := ChoiceRow.new()
-		guard_row.custom_minimum_size = Vector2(0, 20)
+		guard_row.custom_minimum_size = Vector2(0, row_h)
 		guard_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		guard_row.configure("shader.flash_guard", [
 			{ "value": "inherit", "text_key": "shader.guard_inherit" },
@@ -376,13 +421,13 @@ func _rebuild_rows(focus_id: String) -> void:
 	_update_info()
 
 
-func _small_button(text: String) -> Button:
+func _small_button(text: String, compact: bool = false) -> Button:
 	var button := Button.new()
 	button.text = text
-	button.custom_minimum_size = Vector2(
-		TextFit.button_min_width(text, MimiThemeFactory.FONT_SIZE, 12.0, 42.0), 18
-	)
+	button.custom_minimum_size = Vector2(0, 44.0 if compact else 48.0)
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	button.clip_text = true
+	button.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
 	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	SfxFeedback.attach(button, "toggle")
 	return button

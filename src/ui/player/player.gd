@@ -23,6 +23,7 @@ const GameKey = preload("res://src/ui/models/game_key.gd")
 const CoreCatalog = preload("res://src/core/core_catalog.gd")
 const PlayerLaunchScene = preload("res://src/ui/player/player_launch.tscn")
 const GameGeometry = preload("res://src/ui/models/game_geometry.gd")
+const PlayerLayout = preload("res://src/ui/models/player_layout.gd")
 const TextFit = preload("res://src/ui/models/text_fit.gd")
 
 const REWIND_POLL_INTERVAL := 10
@@ -218,6 +219,7 @@ func _ready() -> void:
 	InputMode.mode_changed.connect(_on_mode_changed)
 	Config.changed.connect(_on_config_changed)
 	Locale.locale_changed.connect(_on_locale_changed)
+	Ui.changed.connect(_on_ui_changed)
 
 	if core_path.is_empty() or rom_path.is_empty():
 		push_warning("Player started without a core or content path.")
@@ -290,6 +292,7 @@ func _process(delta: float) -> void:
 					_finish_recent_record()
 	_update_fast_forward()
 	_publish_video()
+	_update_video_area()
 	_update_touch_gamepad()
 	if not host.is_paused():
 		_push_input()
@@ -602,35 +605,37 @@ func _build_confirm_modal() -> void:
 
 func _build_onboarding_hint() -> void:
 	_onboarding_label = Label.new()
-	_onboarding_label.position = Vector2(16, 8)
-	_onboarding_label.size = Vector2(448, 24)
 	_onboarding_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_onboarding_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_onboarding_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_onboarding_label.add_theme_color_override("font_color", MimiPalette.PAPER)
-	_onboarding_label.add_theme_stylebox_override("normal", MimiThemeFactory.flat_box(MimiPalette.DEEP, MimiPalette.ACCENT, 1, 4))
+	_onboarding_label.add_theme_stylebox_override("normal", MimiThemeFactory.flat_box(MimiPalette.DEEP, MimiPalette.ACCENT, 1, 8))
 	_onboarding_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_onboarding_label.visible = false
 	add_child(_onboarding_label)
 	_core_message_label = Label.new()
-	_core_message_label.position = Vector2(16, 40)
-	_core_message_label.size = Vector2(448, 24)
 	_core_message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_core_message_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_core_message_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_core_message_label.add_theme_color_override("font_color", MimiPalette.PAPER)
-	_core_message_label.add_theme_stylebox_override("normal", MimiThemeFactory.flat_box(MimiPalette.DEEP, MimiPalette.MIST, 1, 4))
+	_core_message_label.add_theme_stylebox_override("normal", MimiThemeFactory.flat_box(MimiPalette.DEEP, MimiPalette.MIST, 1, 8))
 	_core_message_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_core_message_label.visible = false
 	add_child(_core_message_label)
 
 
-func _fit_overlay_label(label: Label, outer_width: float, max_lines: int = 0) -> void:
+func _overlay_width() -> float:
+	return minf(maxf(200.0, Ui.size.x - 24.0), 640.0)
+
+
+## Top-anchored banner label inside the safe area, sized by its wrapped text.
+func _place_overlay_label(label: Label, offset_y: float, max_lines: int = 0) -> void:
 	if label == null:
 		return
+	var outer_width := _overlay_width()
 	var font_size := Config.get_body_text_size()
 	var font := label.get_theme_font("font")
-	var inner_width := maxf(40.0, outer_width - 8.0)
+	var inner_width := maxf(40.0, outer_width - 16.0)
 	var lines := maxi(1, TextFit.line_count(label.text, inner_width, font_size, font))
 	if max_lines > 0:
 		lines = mini(lines, max_lines)
@@ -643,27 +648,38 @@ func _fit_overlay_label(label: Label, outer_width: float, max_lines: int = 0) ->
 	var line_height := float(font_size)
 	if font != null:
 		line_height = font.get_height(font_size)
-	var height := maxf(24.0, ceilf(float(lines) * line_height + 8.0))
+	var height := maxf(float(font_size) + 16.0, ceilf(float(lines) * line_height + 16.0))
+	label.position = Vector2((Ui.size.x - outer_width) * 0.5, float(Ui.insets.get("top", 0.0)) + 8.0 + offset_y)
 	label.size = Vector2(outer_width, height)
+
+
+func _fit_overlay_label(label: Label, _outer_width: float = 0.0, max_lines: int = 0) -> void:
+	if label == null:
+		return
+	var offset := 0.0
+	if label == _core_message_label and _onboarding_label != null and _onboarding_label.visible:
+		offset = _onboarding_label.size.y + 6.0
+	_place_overlay_label(label, offset, max_lines)
 
 
 func _build_start_error() -> void:
 	_start_error = MimiModal.new()
 	_start_error.name = "StartError"
-	_start_error.configure(Rect2(80, 52, 320, 166))
 	add_child(_start_error)
+	_start_error.fit_to_ui(0.72, 0.62, 280.0, 620.0)
 
 	_error_message = Label.new()
 	_error_message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_error_message.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_error_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_error_message.custom_minimum_size = Vector2(0, 96)
+	_error_message.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_error_message.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_error_message.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_error_message.add_theme_color_override("font_color", MimiPalette.PAPER)
+	MimiThemeFactory.style_body(_error_message, Config.get_body_text_size())
 	_start_error.content.add_child(_error_message)
 
 	_error_button = Button.new()
-	_error_button.custom_minimum_size = Vector2(0, 24)
+	_error_button.custom_minimum_size = Vector2(0, MimiThemeFactory.BUTTON_HEIGHT)
 	_error_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_error_button.pressed.connect(exit_to_library)
 	_start_error.content.add_child(_error_button)
@@ -674,6 +690,7 @@ func _show_error(key: String, args: Array = [], raw: String = "") -> void:
 	_error_key = key
 	_error_args = args.duplicate()
 	_error_raw = raw
+	_start_error.fit_to_ui(0.72, 0.62, 280.0, 620.0)
 	_refresh_error_text()
 	_start_error.open()
 	_error_button.grab_focus()
@@ -701,12 +718,18 @@ func _on_startup_failed(error: String) -> void:
 
 
 func _refresh_error_text() -> void:
+	if _error_message == null:
+		return
 	var localized := Locale.t(_error_key, _error_args)
+	var plain := localized
 	if not _error_raw.is_empty():
-		_error_message.text = "%s\n%s" % [localized, _error_raw]
-	else:
-		_error_message.text = localized
-	_error_button.text = Locale.t("player.return")
+		plain = "%s\n%s" % [localized, _error_raw]
+	var width := clampf(Ui.size.x * 0.72, 280.0, 620.0)
+	width = minf(width, Ui.content_rect(12.0).size.x) - 28.0
+	var font_size := Config.get_body_text_size()
+	_error_message.text = TextFit.wrap_text(plain, maxf(120.0, width), font_size)
+	if _error_button != null:
+		_error_button.text = Locale.t("player.return")
 
 
 func _supports_states() -> bool:
@@ -788,7 +811,7 @@ func _show_onboarding_hint_once(mark_seen: bool = true) -> void:
 		Controls.get_action_glyph("mimi_fast_forward") if not Controls.get_action_glyph("mimi_fast_forward").is_empty() else "F",
 		Controls.get_action_glyph("mimi_rewind") if not Controls.get_action_glyph("mimi_rewind").is_empty() else "R",
 	])
-	_fit_overlay_label(_onboarding_label, 448.0)
+	_fit_overlay_label(_onboarding_label)
 	_onboarding_label.visible = true
 	_onboarding_frames = 360
 	_request_ui_redraw()
@@ -1016,10 +1039,11 @@ func _apply_player_body_fonts() -> void:
 		MimiThemeFactory.style_body(_error_message, size)
 	if _onboarding_label != null:
 		MimiThemeFactory.style_body(_onboarding_label, size)
-		_fit_overlay_label(_onboarding_label, 448.0)
+		_fit_overlay_label(_onboarding_label)
 	if _core_message_label != null:
 		MimiThemeFactory.style_body(_core_message_label, size)
-		_fit_overlay_label(_core_message_label, 448.0, 3)
+		if _core_message_label.visible:
+			_fit_overlay_label(_core_message_label, 0.0, 3)
 	if _pause_menu != null and _pause_menu.has_method("set_body_text_size"):
 		_pause_menu.set_body_text_size(size)
 	_request_ui_redraw()
@@ -1163,9 +1187,34 @@ func _show_core_message(text: String) -> void:
 	if _core_message_label == null:
 		return
 	_core_message_label.text = Locale.t("player.core_message", [text])
-	_fit_overlay_label(_core_message_label, 448.0, 3)
 	_core_message_label.visible = true
+	_fit_overlay_label(_core_message_label, 0.0, 3)
 	_core_message_frames = 240
+	_request_ui_redraw()
+
+
+## Pushes the current logical game-video rect to the touch gamepad and the
+## start-error modal; the App uses the same pure PlayerLayout for GameSurface.
+func _update_video_area() -> void:
+	if _touch_gamepad == null:
+		return
+	var tex_size := Vector2.ZERO
+	if display != null and display.texture != null:
+		tex_size = display.texture.get_size()
+	var rect := PlayerLayout.video_rect(Ui.size, Ui.insets, tex_size, _video_geometry, Config.get_aspect_mode())
+	_touch_gamepad.set_video_rect(rect)
+
+
+func _on_ui_changed() -> void:
+	if _onboarding_label != null and _onboarding_label.visible:
+		_fit_overlay_label(_onboarding_label)
+	if _core_message_label != null and _core_message_label.visible:
+		_fit_overlay_label(_core_message_label, 0.0, 3)
+	if _start_error != null and _start_error.has_method("fit_to_ui"):
+		_start_error.fit_to_ui(0.72, 0.62, 280.0, 620.0)
+		if _start_error.visible:
+			_refresh_error_text()
+	_update_video_area()
 	_request_ui_redraw()
 
 
@@ -1204,8 +1253,75 @@ func get_debug_summary() -> Dictionary:
 		if gst is Dictionary:
 			var cnode: Variant = (gst as Dictionary).get("confirm", null)
 			gallery_confirm = cnode != null and cnode is CanvasItem and (cnode as CanvasItem).visible
+	var pause_buttons: Array = []
+	if _pause_menu != null:
+		var pst: Dictionary = _pause_menu.call("get_ui_state")
+		var pbtns: Array = pst.get("buttons", [])
+		var ids := ["resume", "gallery", "rewind", "shaders", "core_settings", "fast_forward", "reset", "exit"]
+		pause_buttons = _rect_list(pbtns, ids)
+	var confirm_info := {}
+	for modal: Variant in [_confirm_modal, _start_error]:
+		if modal != null and modal is CanvasItem and (modal as CanvasItem).visible:
+			var mst: Variant = modal.call("get_ui_state") if modal.has_method("get_ui_state") else {}
+			if modal == _confirm_modal:
+				var cst: Dictionary = _confirm_modal.call("get_ui_state")
+				confirm_info = {
+					"source": "player",
+					"title": str((cst.get("title", null) as Label).text) if cst.get("title", null) is Label else "",
+					"confirm": _control_rect(cst.get("confirm_button", null)),
+					"cancel": _control_rect(cst.get("cancel_button", null)),
+				}
+			elif mst is Dictionary and mst.has("panel"):
+				confirm_info = { "error_panel": _control_rect(mst.get("panel", null)) }
+	var gallery_buttons: Array = []
+	var gallery_slots: Array = []
+	var rewind_buttons: Array = []
+	var shader_buttons: Array = []
+	var core_options_buttons: Array = []
+	if _gallery != null:
+		var gst2: Dictionary = _gallery.call("get_ui_state")
+		gallery_buttons = _rect_list(
+			[gst2.get("primary_button", null), gst2.get("overwrite_button", null), gst2.get("delete_button", null), gst2.get("back_button", null)],
+			["primary", "overwrite", "delete", "back"]
+		)
+		if _gallery.visible:
+			gallery_slots = _rect_list(gst2.get("slot_cards", []), ["0", "1", "2", "3"])
+			var gc: Variant = gst2.get("confirm", null)
+			if gc != null and gc is CanvasItem and (gc as CanvasItem).visible and gc.has_method("get_ui_state"):
+				var gcu: Dictionary = gc.call("get_ui_state")
+				confirm_info = {
+					"source": "gallery",
+					"title": str((gcu.get("title", null) as Label).text) if gcu.get("title", null) is Label else "",
+					"confirm": _control_rect(gcu.get("confirm_button", null)),
+					"cancel": _control_rect(gcu.get("cancel_button", null)),
+				}
+	if _core_options_panel != null and _core_options_panel.visible:
+		var cst: Dictionary = _core_options_panel.call("get_ui_state")
+		core_options_buttons = _rect_list(
+			[cst.get("reset_button", null), cst.get("close_button", null)],
+			["reset", "close"]
+		)
+	if _rewind_panel != null:
+		var rst: Dictionary = _rewind_panel.call("get_ui_state")
+		rewind_buttons = _rect_list(
+			[rst.get("prev_button", null), rst.get("restore_button", null), rst.get("next_button", null), rst.get("back_button", null)],
+			["prev", "restore", "next", "back"]
+		)
+	if _shader_panel != null and _shader_panel.visible:
+		var sst: Dictionary = _shader_panel.call("get_ui_state")
+		shader_buttons = _rect_list(
+			[sst.get("reset_button", null), sst.get("close_button", null)],
+			["reset", "close"]
+		)
 	return {
 		"gallery_confirm": gallery_confirm,
+		"pause_buttons": pause_buttons,
+		"gallery_buttons": gallery_buttons,
+		"gallery_slots": gallery_slots,
+		"rewind_buttons": rewind_buttons,
+		"shader_buttons": shader_buttons,
+		"core_options_buttons": core_options_buttons,
+		"confirm_modal": confirm_info,
 		"error_visible": _start_error != null and _start_error.visible,
 		"error_key": _error_key,
 		"error_raw": _error_raw,
@@ -1224,6 +1340,28 @@ func get_debug_summary() -> Dictionary:
 		"input_mode": InputMode.mode,
 		"input_touch_active": InputMode.touch_active,
 	}
+
+
+func _control_rect(control: Variant) -> Dictionary:
+	if control == null or not control is Control:
+		return {}
+	var c := control as Control
+	if not is_instance_valid(c) or not c.is_visible_in_tree():
+		return {}
+	var r := c.get_global_rect()
+	return { "x": r.position.x, "y": r.position.y, "w": r.size.x, "h": r.size.y }
+
+
+func _rect_list(controls: Array, ids: Array) -> Array:
+	var out: Array = []
+	for i in controls.size():
+		var rect := _control_rect(controls[i])
+		if rect.is_empty():
+			continue
+		var entry := rect.duplicate()
+		entry["id"] = str(ids[i]) if i < ids.size() else str(i)
+		out.append(entry)
+	return out
 
 
 func get_audio_stats() -> Dictionary:

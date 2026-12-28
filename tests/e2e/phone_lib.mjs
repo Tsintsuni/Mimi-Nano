@@ -28,15 +28,32 @@ export function adb(args, opts = {}) {
 // then one reload so the freshly installed service worker controls the page.
 // IndexedDB (imported library, IDBFS user://) is preserved.
 export async function freshLoadPhone(page, url) {
+	const cdp = await page.context().newCDPSession(page);
 	try {
 		await page.evaluate(async () => {
 			try { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } catch (e) { /* ignore */ }
 			try { for (const k of await caches.keys()) await caches.delete(k); } catch (e) { /* ignore */ }
 		});
+		// An active old service worker still intercepts same-origin navigations
+		// even after unregister(); bypass it once so the new export is fetched
+		// from the server, then let the freshly installed worker take over.
+		await cdp.send("Network.setBypassServiceWorker", { bypass: true });
+		await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+		await page.goto(url, { waitUntil: "load", timeout: 120000 });
+		await cdp.send("Network.setBypassServiceWorker", { bypass: false });
+		await cdp.send("Network.setCacheDisabled", { cacheDisabled: false });
+		await sleep(1500);
+		await page.evaluate(async () => {
+			try {
+				const reg = await navigator.serviceWorker.ready;
+				if (!navigator.serviceWorker.controller && reg.active) reg.active.postMessage("claim");
+			} catch (e) { /* ignore */ }
+		});
+		await sleep(500);
 	} catch (err) { /* ignore */ }
-	await page.goto(url, { waitUntil: "load", timeout: 120000 });
-	await sleep(1000);
 	await page.reload({ waitUntil: "load", timeout: 120000 });
+	await sleep(900);
+	try { await cdp.detach(); } catch (err) { /* ignore */ }
 }
 
 // Decode an 8-bit RGBA non-interlaced PNG (Android screencap format) into
@@ -105,9 +122,11 @@ export function phoneScreenshot(outPath) {
 }
 
 export async function connectPhone() {
-	// Chrome's DevTools socket only answers while Chrome is in the foreground.
+	// Chrome's DevTools socket only answers while Chrome (browser UI, not the
+	// installed WebAPK host or another app) is in the foreground.
 	try {
-		if (!currentFocus().includes("chrome")) {
+		const focus = currentFocus();
+		if (!focus.includes("com.android.chrome/com.google.android.apps.chrome.Main")) {
 			adb(["shell", "am", "start", "-n", "com.android.chrome/com.google.android.apps.chrome.Main", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER"]);
 			await sleep(1600);
 		}
@@ -116,7 +135,16 @@ export async function connectPhone() {
 	const contexts = browser.contexts();
 	const ctx = contexts[0];
 	const pages = ctx.pages();
-	let page = pages.find((p) => p.url().startsWith(PHONE_URL));
+	const matching = pages.filter((p) => p.url().startsWith(PHONE_URL));
+	let page = null;
+	// Prefer the tab that exposes the ?mimi_test=1 snapshot hook (the installed
+	// PWA page has no query string and therefore no hook).
+	for (const p of matching) {
+		try {
+			if (await p.evaluate(() => !!(window.__mimiTest && window.__mimiTest.snapshot))) { page = p; break; }
+		} catch (err) { /* ignore */ }
+	}
+	if (!page) page = matching[0];
 	if (!page) page = pages.find((p) => /Mimi Nano/.test(p.url())) || pages[0];
 	const cdp = await ctx.newCDPSession(page);
 	return { browser, context: ctx, page, cdp };
@@ -145,9 +173,10 @@ export function sleep(ms) {
 	return new Promise((r) => setTimeout(r, ms));
 }
 
-// Tap a point given in 480x270 canvas coordinates; converts through the
-// Godot canvas element's bounding rect (accounts for letterboxing).
-export async function canvasTap(page, cdp, cx, cy, holdMs = 70, fingerId = 1) {
+// Convert UI logical coordinates (CSS px; the same units as the debug rects)
+// to page CSS coordinates through the Godot canvas bounding rect. The UI now
+// fills the window, so this is normally the identity mapping.
+export async function uiPointPhone(page, cx, cy) {
 	const info = await page.evaluate(() => {
 		const ds = window.MimiBridge.getDebugState();
 		let st = null;
@@ -157,32 +186,38 @@ export async function canvasTap(page, cdp, cx, cy, holdMs = 70, fingerId = 1) {
 		return {
 			left: r.left, top: r.top, width: r.width, height: r.height,
 			iw: innerWidth, ih: innerHeight, dpr: devicePixelRatio,
-			// Godot logical viewport (GDScript key) or JS viewport fallback.
-			lw: st && st.viewport && st.viewport.length === 2 ? st.viewport[0] : 0,
-			lh: st && st.viewport && st.viewport.length === 2 ? st.viewport[1] : 0,
-			fit: st && st.fit_rect ? st.fit_rect : null,
-			hasSnapshot: !!st
+			ui: st && st.ui_size ? st.ui_size : [innerWidth, innerHeight]
 		};
 	});
-	// Note: bridge debug state is written by App; its "viewport" is Godot
-	// logical units. If the debug state is absent fall back to the canvas rect.
-	let x;
-	let y;
-	if (info.fit && info.lw > 0 && info.lh > 0) {
-		const sx = info.width / info.lw;
-		const sy = info.height / info.lh;
-		x = info.left + (info.fit.x + (cx / 480) * info.fit.w) * sx;
-		y = info.top + (info.fit.y + (cy / 270) * info.fit.h) * sy;
-	} else {
-		const s = Math.min(info.width / 480, info.height / 270);
-		x = info.left + (info.width - 480 * s) / 2 + cx * s;
-		y = info.top + (info.height - 270 * s) / 2 + cy * s;
-	}
+	const uw = info.ui && info.ui[0] > 0 ? info.ui[0] : info.iw;
+	const uh = info.ui && info.ui[1] > 0 ? info.ui[1] : info.ih;
+	return {
+		x: info.left + (cx / uw) * info.width,
+		y: info.top + (cy / uh) * info.height,
+		left: info.left, top: info.top, width: info.width, height: info.height, ui: info.ui, dpr: info.dpr
+	};
+}
+
+// Tap a point given in UI logical coordinates (CSS px on the web).
+export async function canvasTap(page, cdp, cx, cy, holdMs = 70, fingerId = 1) {
+	const p = await uiPointPhone(page, cx, cy);
+	const x = p.x, y = p.y;
 	await touch(cdp, "touchStart", [{ x, y, id: fingerId }]);
 	await sleep(holdMs);
 	await touch(cdp, "touchEnd", []);
 	await sleep(120);
 	return { x, y };
+}
+
+// Tap the center of a debug rect {x,y,w,h} (UI logical coordinates).
+export async function tapRect(page, cdp, rect, holdMs = 70, fingerId = 1) {
+	if (!rect || !(rect.w > 0) || !(rect.h > 0)) throw new Error("tapRect: invalid rect " + JSON.stringify(rect));
+	return canvasTap(page, cdp, rect.x + rect.w / 2, rect.y + rect.h / 2, holdMs, fingerId);
+}
+
+export function findRect(list, pred) {
+	for (const r of list || []) if (pred(r)) return r;
+	return null;
 }
 
 export async function touch(cdp, type, points) {
@@ -218,15 +253,30 @@ export function currentFocus() {
 }
 
 export function uiDump() {
-	adb(["shell", "uiautomator", "dump", "/sdcard/ui.xml"], { timeout: 15000 });
-	const xml = adb(["shell", "cat", "/sdcard/ui.xml"], { timeout: 15000 });
+	let xml = "";
+	for (let attempt = 0; attempt < 3; attempt++) {
+		// Remove the previous dump first: uiautomator sometimes refuses to dump
+		// (e.g. while the launcher is animating) and leaves the old XML behind,
+		// which would silently replay stale nodes.
+		try { adb(["shell", "rm", "-f", "/sdcard/ui.xml"], { timeout: 10000 }); } catch (err) { /* ignore */ }
+		try { adb(["shell", "uiautomator", "dump", "/sdcard/ui.xml"], { timeout: 15000 }); } catch (err) { /* ignore */ }
+		try { xml = adb(["shell", "cat", "/sdcard/ui.xml"], { timeout: 15000 }); } catch (err) { xml = ""; }
+		if (xml && xml.includes("<hierarchy")) break;
+		xml = "";
+		sleepSync(700);
+	}
 	const nodes = [];
+	const unescapeXml = (s) => s
+		.replace(/&#x([0-9a-fA-F]+);/g, (m, h) => String.fromCodePoint(parseInt(h, 16)))
+		.replace(/&#(\d+);/g, (m, d) => String.fromCodePoint(parseInt(d, 10)))
+		.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+		.replace(/&amp;/g, "&");
 	const re = /<node ([^>]*)>/g;
 	let m;
 	while ((m = re.exec(xml))) {
 		const a = m[1];
-		const text = (a.match(/text="([^"]*)"/) || [])[1] || "";
-		const desc = (a.match(/content-desc="([^"]*)"/) || [])[1] || "";
+		const text = unescapeXml((a.match(/text="([^"]*)"/) || [])[1] || "");
+		const desc = unescapeXml((a.match(/content-desc="([^"]*)"/) || [])[1] || "");
 		const bounds = (a.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/) || []).slice(1).map(Number);
 		if (bounds.length !== 4) continue;
 		const cx = (bounds[0] + bounds[2]) / 2;

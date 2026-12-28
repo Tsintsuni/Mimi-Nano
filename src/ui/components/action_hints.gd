@@ -13,7 +13,11 @@ func _ready() -> void:
 	add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
 	horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	# Single-line by default: inside a VBoxContainer an autowrapping label
+	# reports a huge minimum height and pushes sibling buttons off-screen.
+	# Screens that have room for two lines enable wrapping explicitly.
+	autowrap_mode = TextServer.AUTOWRAP_OFF
+	clip_text = false
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_theme_color_override("font_color", MimiPalette.MIST)
 	if not Locale.locale_changed.is_connected(_refresh):

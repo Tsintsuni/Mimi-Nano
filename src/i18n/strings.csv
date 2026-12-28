@@ -43,10 +43,6 @@ settings.title,Settings,Ajustes
 settings.language,Language,Idioma
 settings.touch_controls,Touch controls,Controles táctiles
 settings.touch_auto,Auto,Automático
-settings.display,Screen size,Tamaño de pantalla
-settings.display_pixel,Pixel (crisp),Píxel (nítido)
-settings.display_fill,Fill screen,Llenar pantalla
-settings.display_stretch,Stretch,Estirar
 settings.path_empty,(no path set),(sin ruta)
 keyboard.title,Enter path,Escribir ruta
 keyboard.layer_letters,ABC,ABC
@@ -219,7 +215,6 @@ web.error_worker,Could not start the emulator worker,No se pudo iniciar el emula
 web.error_load_failed,The core could not load this game,El núcleo no pudo cargar este juego
 player.saving,SAVING...,GUARDANDO...
 settings.language_help,Interface language,Idioma de la interfaz
-settings.display_mode_help,Screen scaling mode,Modo de escala de pantalla
 settings.aspect_mode,Aspect mode,Relación de aspecto
 settings.aspect_mode_help,How game video is fitted,Cómo se ajusta el video
 settings.ui_sound_help,Menu sound level,Volumen de sonidos del menú

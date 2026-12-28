@@ -135,8 +135,8 @@ async function main() {
 		await press(page, ["Enter"]);
 		await waitForSnapshot(page, (s) => s.locale === "en", 5000, "locale switched back to en");
 		checks.ok(true, "LANGUAGE row cycles back to en");
-		// Install row (index 14 from language: 8 choice rows + core opts, controller, shaders, add, manage, install)
-		await press(page, Array(14).fill("ArrowDown"), 55);
+		// Install row (index 13 from language: 8 choice rows + core opts, controller, shaders, add, manage, install)
+		await press(page, Array(13).fill("ArrowDown"), 55);
 		await sleep(200);
 		snap = await snapshot(page);
 		checks.equal(snap.ui.focus_id, "install", "D-pad down reaches the INSTALL APP row");
@@ -185,7 +185,7 @@ async function main() {
 		await press(page, ["v"]);
 		snap = await waitForSnapshot(page, (s) => s.screen === "settings" && s.ui && s.ui.focus_id === "language", 8000, "settings again");
 		checks.equal(snap.ui.focus_id, "language", "a fresh Settings visit starts on LANGUAGE");
-		await press(page, Array(5).fill("ArrowDown"), 70);
+		await press(page, Array(4).fill("ArrowDown"), 70);
 		await sleep(200);
 		checks.equal((await snapshot(page)).ui.focus_id, "touch_controls", "D-pad reaches TOUCH CONTROLS");
 		await press(page, ["Enter"]); // on -> off
@@ -194,8 +194,8 @@ async function main() {
 		await waitForSnapshot(page, (s) => s.touch_controls === "auto", 4000, "touch controls auto");
 		checks.ok(true, "TOUCH CONTROLS cycles on -> off -> auto");
 		// Settings -> Core options sub-screen and back restores the focus row.
-		await press(page, Array(5).fill("ArrowUp"), 60);
-		await press(page, Array(9).fill("ArrowDown"), 55);
+		await press(page, Array(4).fill("ArrowUp"), 60);
+		await press(page, Array(8).fill("ArrowDown"), 55);
 		await sleep(200);
 		checks.equal((await snapshot(page)).ui.focus_id, "core_options", "navigates to CORE OPTIONS row");
 		await press(page, ["Enter"]);

@@ -18,9 +18,9 @@ const PixelBackdrop = preload("res://src/ui/components/pixel_backdrop.gd")
 const SfxFeedback = preload("res://src/ui/components/sfx_feedback.gd")
 const ShaderPanel = preload("res://src/ui/components/shader_panel.gd")
 const WebBridge = preload("res://src/web/web_bridge.gd")
+const TextFit = preload("res://src/ui/models/text_fit.gd")
 
-const CANVAS_W := 480.0
-const ROW_HEIGHT := 18.0
+const ROW_HEIGHT := 52.0
 const TOUCH_OPACITY_STEPS := [30, 40, 50, 60, 65, 70, 80, 90, 100]
 const TOUCH_SCALE_STEPS := [80, 90, 100, 110, 120, 130]
 const HINT_ACTIONS := [
@@ -36,7 +36,7 @@ var _rows_by_id: Dictionary = {}
 var _row_order: Array[String] = []
 var _title: Label
 var _scroll: ScrollContainer
-var _list: VBoxContainer
+var _list: GridContainer
 var _help_label: Label
 var _hints: Label
 var _back_button: Button
@@ -68,6 +68,8 @@ func _ready() -> void:
 	Locale.locale_changed.connect(_on_locale_changed)
 	Config.changed.connect(_on_config_changed)
 	Library.changed.connect(_on_library_changed)
+	Ui.changed.connect(_apply_layout)
+	_apply_layout()
 	_restore_or_focus.call_deferred()
 
 
@@ -80,26 +82,26 @@ func _build() -> void:
 	add_child(PixelBackdrop.new())
 
 	_title = Label.new()
-	_title.position = Vector2(16, 3)
+	MimiThemeFactory.style_title(_title, MimiThemeFactory.TITLE_FONT_SIZE)
 	_title.add_theme_color_override("font_color", MimiPalette.ACCENT)
+	_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	add_child(_title)
 
 	_scroll = ScrollContainer.new()
-	_scroll.position = Vector2(12, 24)
-	_scroll.size = Vector2(456, 192)
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	_scroll.follow_focus = true
 	add_child(_scroll)
 
-	_list = VBoxContainer.new()
+	_list = GridContainer.new()
+	_list.columns = 1
 	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_list.add_theme_constant_override("separation", 2)
+	_list.add_theme_constant_override("separation", 8)
+	_list.add_theme_constant_override("h_separation", 8)
 	_scroll.add_child(_list)
 
 	# Value rows
 	_add_choice("language", "settings.language", "settings.language_help")
-	_add_choice("display_mode", "settings.display", "settings.display_mode_help")
 	_add_choice("aspect_mode", "settings.aspect_mode", "settings.aspect_mode_help")
 	_add_choice("ui_sound", "settings.ui_sound", "settings.ui_sound_help")
 	_add_choice("ui_effects", "settings.ui_effects", "settings.ui_effects_help")
@@ -118,8 +120,6 @@ func _build() -> void:
 	_add_button("about", "settings.about", "settings.about_help", Callable(self, "_on_about_pressed"))
 
 	_help_label = Label.new()
-	_help_label.position = Vector2(12, 219)
-	_help_label.size = Vector2(456, 13)
 	_help_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_help_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_help_label.clip_text = true
@@ -130,8 +130,6 @@ func _build() -> void:
 	add_child(_help_label)
 
 	_back_button = Button.new()
-	_back_button.position = Vector2(16, 235)
-	_back_button.size = Vector2(448, 20)
 	_back_button.clip_text = true
 	_back_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_back_button.pressed.connect(_on_back_pressed)
@@ -140,8 +138,6 @@ func _build() -> void:
 	add_child(_back_button)
 
 	_hints = ActionHints.new()
-	_hints.position = Vector2(16, 257)
-	_hints.size = Vector2(448, 12)
 	_hints.set_actions(HINT_ACTIONS)
 	add_child(_hints)
 
@@ -186,22 +182,21 @@ func _build_overlay(node_name: String) -> Control:
 	root.add_child(dim)
 	var panel := PanelContainer.new()
 	panel.name = "Panel"
-	panel.position = Vector2(20, 12)
-	panel.size = Vector2(440, 246)
 	root.add_child(panel)
 	var column := VBoxContainer.new()
 	column.name = "Column"
-	column.add_theme_constant_override("separation", 3)
+	column.add_theme_constant_override("separation", 6)
 	panel.add_child(column)
 	var header := Label.new()
 	header.name = "Header"
 	header.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	header.add_theme_color_override("font_color", MimiPalette.ACCENT)
+	MimiThemeFactory.style_title(header, MimiThemeFactory.TITLE_FONT_SIZE)
 	column.add_child(header)
 	var info := Label.new()
 	info.name = "Info"
 	info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.autowrap_mode = TextServer.AUTOWRAP_OFF
 	info.add_theme_color_override("font_color", MimiPalette.MIST)
 	info.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
 	column.add_child(info)
@@ -216,17 +211,61 @@ func _build_overlay(node_name: String) -> Control:
 	var text := Label.new()
 	text.name = "Text"
 	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	text.autowrap_mode = TextServer.AUTOWRAP_OFF
 	text.add_theme_color_override("font_color", MimiPalette.PAPER)
-	text.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
+	MimiThemeFactory.style_body(text, MimiThemeFactory.FONT_SIZE)
 	scroll.add_child(text)
 	var close := Button.new()
 	close.name = "CloseButton"
-	close.custom_minimum_size = Vector2(0, 20)
+	close.custom_minimum_size = Vector2(0, MimiThemeFactory.BUTTON_HEIGHT)
 	close.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	SfxFeedback.attach(close, "back")
 	column.add_child(close)
 	return root
+
+
+## Responsive layout: title, scrollable row grid (1 column portrait, 2 columns
+## on wide landscape), single-line help band, full-width BACK and hints.
+func _apply_layout() -> void:
+	if _title == null:
+		return
+	var content := Ui.content_rect(10.0)
+	var portrait := Ui.is_portrait()
+	var compact := Ui.is_short() and not portrait
+	var title_h := 22.0
+	_title.position = Vector2(content.position.x + 4.0, content.position.y + 2.0)
+	_title.size = Vector2(content.size.x - 8.0, title_h)
+	var hints_h := 16.0 if compact else 18.0
+	_hints.position = Vector2(content.position.x + 4.0, content.end.y - hints_h)
+	_hints.size = Vector2(content.size.x - 8.0, hints_h)
+	var back_h := 44.0 if compact else 48.0
+	_back_button.position = Vector2(content.position.x + 4.0, _hints.position.y - 6.0 - back_h)
+	_back_button.size = Vector2(content.size.x - 8.0, back_h)
+	var help_h := 14.0 if compact else 16.0
+	_help_label.position = Vector2(content.position.x + 4.0, _back_button.position.y - 6.0 - help_h)
+	_help_label.size = Vector2(content.size.x - 8.0, help_h)
+	var scroll_x := content.position.x + 4.0
+	var scroll_y := _title.position.y + title_h + 4.0
+	var scroll_w := content.size.x - 8.0
+	var scroll_h := maxf(80.0, _help_label.position.y - 6.0 - scroll_y)
+	_scroll.position = Vector2(scroll_x, scroll_y)
+	_scroll.size = Vector2(scroll_w, scroll_h)
+	# Always one column: ChoiceRow consumes Left/Right to change its value, so
+	# a second column would be unreachable with a gamepad/keyboard.
+	_list.columns = 1
+	_list.size = Vector2(scroll_w, 0.0)
+	_list.custom_minimum_size = Vector2(scroll_w, 0.0)
+	for id: String in _rows_by_id:
+		var node: Control = _rows_by_id[id]
+		node.custom_minimum_size = Vector2(0, ROW_HEIGHT)
+	# Overlays fill the safe area.
+	for overlay: Control in [_manage_overlay, _about_overlay]:
+		if overlay == null:
+			continue
+		var panel := overlay.get_node_or_null("Panel") as PanelContainer
+		if panel != null:
+			panel.position = content.position + Vector2(4.0, 4.0)
+			panel.size = content.size - Vector2(8.0, 8.0)
 
 
 func _add_choice(id: String, title_key: String, help_key: String) -> ChoiceRow:
@@ -299,12 +338,6 @@ func _refresh_values() -> void:
 		{ "value": "en", "text": "English" },
 		{ "value": "es_MX", "text": "Español (México)" },
 	], Locale.current_locale)
-	var display_row: ChoiceRow = _rows_by_id["display_mode"]
-	display_row.configure("settings.display", [
-		{ "value": "pixel", "text": Locale.t("settings.display_pixel") },
-		{ "value": "fill", "text": Locale.t("settings.display_fill") },
-		{ "value": "stretch", "text": Locale.t("settings.display_stretch") },
-	], Config.get_display_mode())
 	var aspect_row: ChoiceRow = _rows_by_id["aspect_mode"]
 	aspect_row.configure("settings.aspect_mode", [
 		{ "value": "core", "text": Locale.t("settings.aspect_core") },
@@ -352,8 +385,6 @@ func _on_choice_changed(value: Variant, id: String) -> void:
 	match id:
 		"language":
 			Locale.set_locale(str(value))
-		"display_mode":
-			Config.set_display_mode(str(value))
 		"aspect_mode":
 			Config.set_aspect_mode(str(value))
 		"ui_sound":
@@ -372,7 +403,7 @@ func _on_choice_changed(value: Variant, id: String) -> void:
 
 
 func _on_config_changed(key: String) -> void:
-	if key in ["locale", "display_mode", "aspect_mode", "ui_sound", "ui_effects", "touch_controls", "touch_opacity", "touch_scale", "touch_haptics"]:
+	if key in ["locale", "aspect_mode", "ui_sound", "ui_effects", "touch_controls", "touch_opacity", "touch_scale", "touch_haptics"]:
 		_refresh_values()
 
 
@@ -721,7 +752,9 @@ func _on_about_pressed() -> void:
 func _refresh_about_text() -> void:
 	if _about_text == null:
 		return
-	_about_text.text = Locale.t("settings.about_text")
+	# Manual wrap (Label autowrap in a container inflates the overlay).
+	var inner_w := maxf(160.0, Ui.content_rect(10.0).size.x - 48.0)
+	_about_text.text = TextFit.wrap_text(Locale.t("settings.about_text"), inner_w, MimiThemeFactory.FONT_SIZE)
 
 
 func _close_overlay(overlay: Control) -> void:
@@ -759,8 +792,19 @@ func get_debug_summary() -> Dictionary:
 			for child: Node in _manage_list.get_children():
 				if child == f:
 					focus_id = "manage_item"
+	var row_rects: Array = []
+	for id: String in _row_order:
+		var node: Variant = _rows_by_id.get(id, null)
+		if node is Control and (node as Control).is_visible_in_tree():
+			var rect: Rect2 = (node as Control).get_global_rect()
+			row_rects.append({ "id": id, "x": rect.position.x, "y": rect.position.y, "w": rect.size.x, "h": rect.size.y })
+	var scroll_rect: Rect2 = _scroll.get_global_rect()
+	var back_rect: Rect2 = _back_button.get_global_rect()
 	return {
 		"focus_id": focus_id,
+		"row_rects": row_rects,
+		"scroll_rect": { "x": scroll_rect.position.x, "y": scroll_rect.position.y, "w": scroll_rect.size.x, "h": scroll_rect.size.y },
+		"back_rect": { "x": back_rect.position.x, "y": back_rect.position.y, "w": back_rect.size.x, "h": back_rect.size.y },
 		"manage_open": _manage_overlay != null and _manage_overlay.visible,
 		"about_open": _about_overlay != null and _about_overlay.visible,
 		"confirm_open": _confirm != null and _confirm.visible,
