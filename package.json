@@ -1,0 +1,14 @@
+{
+  "name": "mimi-nano",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "serve": "node scripts/serve.mjs",
+    "postexport": "node scripts/post_export.mjs",
+    "test:e2e": "node tests/e2e/pwa_smoke.mjs",
+    "test:cores": "node tests/web/node/run_all.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.55.0"
+  }
+}

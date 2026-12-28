@@ -1,0 +1,17 @@
+diff --git a/libretro/Makefile.common b/libretro/Makefile.common
+index 2321bdd..303ed9f 100644
+--- a/libretro/Makefile.common
++++ b/libretro/Makefile.common
+@@ -53,8 +53,10 @@ SOURCES_CXX := $(CORE_DIR)/apu/apu.cpp \
+ # friends are part of RetroArch there), so they must stay out of the
+ # core or the final link sees every symbol twice; snes9x2010 uses the
+ # same split.
+-ifeq ($(STATIC_LINKING),1)
+-else
++# Static Emscripten builds link one self-contained module, so they still need
++# the libretro-common helpers (only RetroArch-style static frontends provide
++# them on other platforms).
++ifneq ($(and $(filter 1,$(STATIC_LINKING)),$(if $(filter emscripten,$(platform)),,1)),1)
+ SOURCES_C += \
+ 	$(LIBRETRO_COMM_DIR)/compat/compat_posix_string.c \
+ 	$(LIBRETRO_COMM_DIR)/compat/compat_strcasestr.c \

@@ -1,0 +1,52 @@
+{
+  "_comment": "Pinned core sources and build metadata for scripts/build_cores.sh. Commit hashes were recorded from a fresh clone on 2026-12-27.",
+  "toolchain": "emsdk 3.1.46 (em++ / emmake), cmake 3.31.5 for mGBA",
+  "cores": [
+    {
+      "id": "nestopia",
+      "module": "nestopia",
+      "dir": "nestopia",
+      "repo": "https://github.com/libretro/nestopia.git",
+      "commit": "f7f5868259ded630f4d6a6cb5837d11425b37864",
+      "license": "GPL-2.0",
+      "method": "make",
+      "makefile": "libretro/Makefile",
+      "library": "libretro/nestopia_libretro_emscripten.bc",
+      "patches": ["native/web/patches/nestopia/0001-emscripten-platform.patch"]
+    },
+    {
+      "id": "snes9x",
+      "module": "snes9x",
+      "dir": "snes9x",
+      "repo": "https://github.com/libretro/snes9x.git",
+      "commit": "af870e0e46e02c64818d02db221040cc06d4aafc",
+      "license": "Snes9x license (see LICENSE in repo)",
+      "method": "make",
+      "makefile": "libretro/Makefile",
+      "library": "libretro/snes9x_libretro_emscripten.bc",
+      "patches": ["native/web/patches/snes9x/0001-emscripten-libretro-common.patch"]
+    },
+    {
+      "id": "mgba",
+      "module": "mgba",
+      "dir": "mgba",
+      "repo": "https://github.com/libretro/mgba.git",
+      "commit": "0756cfb071bf1031b60777cfa02efa360a015c32",
+      "license": "MPL-2.0",
+      "method": "cmake",
+      "patches": ["native/web/patches/mgba/0001-emscripten-no-pthreads.patch"]
+    },
+    {
+      "id": "gambatte",
+      "module": "gambatte",
+      "dir": "gambatte-libretro",
+      "repo": "https://github.com/libretro/gambatte-libretro.git",
+      "commit": "5ab5012179b54dd2f8c142f324d3e714c98cecac",
+      "license": "GPL-2.0",
+      "method": "make",
+      "makefile": "Makefile.libretro",
+      "library": "gambatte_libretro_emscripten.bc",
+      "patches": ["native/web/patches/gambatte/0001-emscripten-libretro-common.patch"]
+    }
+  ]
+}

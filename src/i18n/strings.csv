@@ -1,0 +1,263 @@
+keys,en,es_MX
+common.back,Back,Atrás
+common.cancel,Cancel,Cancelar
+common.close,Close,Cerrar
+action.play,Play,Jugar
+action.back,Back,Atrás
+action.settings,Settings,Ajustes
+action.select,Select,Seleccionar
+action.confirm,Confirm,Confirmar
+action.cancel,Cancel,Cancelar
+action.load,Load,Cargar
+action.save,Save,Guardar
+action.overwrite,Overwrite,Sobrescribir
+action.delete,Delete,Eliminar
+action.restore,Restore,Restaurar
+action.scrub,Scrub,Recorrer
+action.prev,Previous,Anterior
+action.next,Next,Siguiente
+home.game_count,%d games,%d juegos
+home.game_count_one,1 game,1 juego
+home.recent_count_one,1 recent,1 reciente
+home.favorite_count_one,1 favorite,1 favorito
+home.no_games,No games found. Open settings to add ROMs.,No se encontraron juegos. Abre Ajustes para agregar ROMs.
+home.core_missing,Core not found: %s,Núcleo no encontrado: %s
+action.tabs,Tabs,Pestañas
+action.search,Search,Buscar
+home.no_matches,No games match the search.,Ningún juego coincide con la búsqueda.
+home.search_count,%d results for %s,%d resultados para %s
+home.tab_systems,Systems,Sistemas
+home.tab_recent,Recent,Recientes
+home.tab_favorites,Favorites,Favoritos
+home.no_recent,No recent games. Play a game to see it here.,Sin juegos recientes. Juega algo para verlo aquí.
+home.no_favorites,No favorite games. Press X on a game to add it.,Sin juegos favoritos. Presiona X sobre un juego para añadirlo.
+home.recent_count,%d recent,%d recientes
+home.favorite_count,%d favorites,%d favoritos
+home.favorite_meta,Favorite - %s,Favorito - %s
+home.favorite_added,Added to favorites,Añadido a favoritos
+home.favorite_removed,Removed from favorites,Eliminado de favoritos
+home.favorite_badge,Fav,Fav
+home.recent_meta,%s - %s,%s - %s
+home.recent_missing,Game file not found: %s,Archivo de juego no encontrado: %s
+settings.title,Settings,Ajustes
+settings.language,Language,Idioma
+settings.touch_controls,Touch controls,Controles táctiles
+settings.touch_auto,Auto,Automático
+settings.display,Screen size,Tamaño de pantalla
+settings.display_pixel,Pixel (crisp),Píxel (nítido)
+settings.display_fill,Fill screen,Llenar pantalla
+settings.display_stretch,Stretch,Estirar
+settings.path_empty,(no path set),(sin ruta)
+keyboard.title,Enter path,Escribir ruta
+keyboard.layer_letters,ABC,ABC
+keyboard.layer_lowercase,abc,abc
+keyboard.layer_uppercase,Shift,Mayús
+keyboard.layer_symbols,123,123
+keyboard.space,Space,Espacio
+keyboard.backspace,Del,Borrar
+keyboard.clear,Clear,Limpiar
+keyboard.cancel,Cancel,Cancelar
+keyboard.accept,Accept,Aceptar
+keyboard.empty,(empty),(vacío)
+keyboard.hint_controller,A: Type · X: Delete · Y: Shift · R: Symbols · L: Space · Start: Accept · B: Cancel,A: Escribir · X: Borrar · Y: Mayús · R: Símbolos · L: Espacio · Start: Aceptar · B: Cancelar
+keyboard.hint_keyboard,Type path · Enter: Accept · Esc: Cancel,Escribe la ruta · Enter: Aceptar · Esc: Cancelar
+keyboard.hint_touch,Tap keys · Accept when done,Toca las teclas · Acepta al terminar
+player.paused,Paused,En pausa
+player.resume,Resume,Reanudar
+player.shaders,Shaders,Shaders
+shader.title,Shaders,Shaders
+shader.default_title,Default shaders,Shaders predeterminados
+shader.default_profile,Global default,Predeterminado global
+shader.use_default,Use default,Usar predeterminado
+shader.scaler,Scaler,Escalador
+shader.scaler_none,No shaders,Sin shaders
+shader.scaler_nearest,Nearest neighbor,Vecino más cercano
+shader.scaler_bilinear,Bilinear,Bilineal
+shader.scaler_sharp,Sharp bilinear,Bilineal nítido
+shader.scaler_scale2x,Scale2x,Scale2x
+shader.scaler_scale4x,Scale4x,Scale4x
+shader.scaler_omniscale,OmniScale,OmniScale
+shader.info_none,Disable the shader stack for this game.,Desactiva la cadena de shaders para este juego.
+shader.info_nearest,Pixel-perfect nearest neighbor sampling.,Muestreo de vecino más cercano perfecto para píxeles.
+shader.info_bilinear,Smooth bilinear scaling.,Escalado bilineal suave.
+shader.info_sharp,Sharper texel transitions with bilinear smoothing.,Transiciones de téxel más nítidas con suavizado bilineal.
+shader.info_scale,Edge-aware pixel-art smoothing at any output size.,Suavizado de pixel art que respeta los bordes a cualquier tamaño.
+shader.info_omniscale,OmniScale pattern-aware scaler by Lior Halphon (SameBoy).,Escalador OmniScale por Lior Halphon (SameBoy).
+shader.effects,Effects,Efectos
+shader.add_effect,Add effect...,Añadir efecto...
+shader.effect_on,On,Sí
+shader.effect_off,Off,No
+shader.move_up,Up,Subir
+shader.move_down,Down,Bajar
+shader.remove,Remove,Quitar
+shader.effect_sharpen,Sharpen,Nitidez
+shader.effect_crt,CRT scanlines,Scanlines CRT
+shader.effect_lcd,LCD grid,Cuadrícula LCD
+shader.info_sharpen,Unsharp mask after scaling.,Máscara de enfoque después del escalado.
+shader.info_crt,"CRT scanlines, aperture mask and gentle vignette.","Scanlines CRT, máscara de apertura y viñeta suave."
+shader.info_lcd,LCD pixel grid with mild subpixel darkening.,Cuadrícula de píxeles LCD con oscurecimiento leve.
+shader.param_strength,Strength,Intensidad
+shader.param_sharpness,Sharpness,Nitidez
+shader.param_edge_mix,Edge mix,Mezcla de bordes
+shader.flash_guard,Flash protection,Protección de destellos
+shader.guard_inherit,Inherit default,Heredar predeterminado
+shader.guard_off,Off,Desactivada
+shader.guard_standard,Standard,Estándar
+shader.guard_strong,Strong,Fuerte
+player.save_states,Save states,Estados guardados
+player.rewind,Rewind,Rebobinar
+player.reset,Reset,Reiniciar
+player.exit,Exit,Salir
+player.reset_done,Game reset,Juego reiniciado
+player.gallery_title,Save states - %s,Estados - %s
+player.slot_meta,Slot %d: %s,Ranura %d: %s
+player.slot_empty_meta,Slot %d: empty,Ranura %d: vacía
+player.saved,Saved,Guardado
+player.played,%s · %02d:%02d played,%s · %02d:%02d jugado
+player.slot_saved,Slot %d saved,Ranura %d guardada
+player.slot_loaded,Slot %d loaded,Ranura %d cargada
+player.slot_deleted,Slot %d deleted,Ranura %d eliminada
+player.save_failed,Save failed (%d),Error al guardar (%d)
+player.starting_core,Starting core...,Iniciando núcleo...
+player.load_failed,Load failed (%d),Error al cargar (%d)
+player.rewind_empty,No rewind frames yet,Aún no hay fotogramas para rebobinar
+player.rewind_failed,Restore failed,Error al restaurar
+player.frame_status,Frame %d/%d,Fotograma %d/%d
+player.now,Now,Ahora
+player.ago,-%.1fs,-%.1fs
+player.start_failed,Could not start core (error %d),No se pudo iniciar el núcleo (error %d)
+player.return,Back to library,Volver a la biblioteca
+settings.ui_sound,UI sound,Sonido UI
+settings.sound_low,Low,Bajo
+settings.sound_medium,Medium,Medio
+settings.sound_high,High,Alto
+settings.ui_effects,UI effects,Efectos UI
+controls.title,Controller,Controles
+controls.profile,Profile: %s,Perfil: %s
+controls.profile_default,Default,Predeterminado
+controls.uses_default,Uses default profile,Usa el perfil predeterminado
+controls.custom_profile,Custom profile,Perfil personalizado
+controls.pick_profile,Choose core profile,Elegir perfil de núcleo
+controls.press_title,Press a button for:,Presiona un botón para:
+controls.press_hint,Button or stick direction,Botón o dirección del stick
+controls.capture_timeout,No input received,No se recibió entrada
+controls.remap_hint,Select a row to rebind.,Selecciona una fila para reasignar.
+controls.unbind,Unbind,Desvincular
+controls.unbound,Unbound,Sin asignar
+controls.unbound_action,%s unbound,%s desvinculado
+controls.unbind_protected,"Menu controls require A, B or a direction.","Los controles de menú requieren A, B o una dirección."
+controls.duplicate,%s is already used by %s,%s ya se usa para %s
+controls.invalid_binding,Invalid input,Entrada no válida
+controls.reset_profile,Reset profile,Reiniciar perfil
+controls.reset_all,Reset all,Restablecer todo
+controls.no_custom,Profile already uses defaults,El perfil ya usa los valores predeterminados
+controls.profile_reset,Profile reset to default,Perfil restablecido
+controls.all_reset,All profiles reset,Perfiles restablecidos
+controls.hint_rebind,Rebind,Reasignar
+controls.hint_unbind,Unbind,Desvincular
+controls.action_up,D-pad up,Cruceta arriba
+controls.action_down,D-pad down,Cruceta abajo
+controls.action_left,D-pad left,Cruceta izquierda
+controls.action_right,D-pad right,Cruceta derecha
+controls.action_a,A (confirm),A (confirmar)
+controls.action_b,B (back),B (atrás)
+controls.action_x,X,X
+controls.action_y,Y,Y
+controls.action_l,L,L
+controls.action_r,R,R
+controls.action_l2,L2,L2
+controls.action_r2,R2,R2
+controls.action_l3,L3,L3
+controls.action_r3,R3,R3
+controls.action_select,Select,Seleccionar
+controls.action_start,Start,Inicio
+player.core_settings,Core options,Opciones de núcleo
+core_options.title,Core options,Opciones de núcleo
+core_options.screen_title,Core options,Opciones de núcleo
+core_options.category,Category,Categoría
+core_options.all_categories,All,Todas
+core_options.general,General,General
+core_options.select_option,Select an option to see its description,Selecciona una opción para ver su descripción
+core_options.restart_note,Some options apply after restarting the game,Algunas opciones se aplican al reiniciar el juego
+core_options.reset,Reset to defaults,Valores predeterminados
+core_options.hint_change,Change,Cambiar
+core_options.hint_adjust,Adjust,Ajustar
+common.on,On,Sí
+common.off,Off,No
+controls.action_fast_forward,Fast forward,Avance rápido
+controls.action_rewind,Rewind menu,Menú de rebobinado
+player.fast_forward,Fast forward,Avance rápido
+player.fast_forward_state,Fast forward: %s,Avance rápido: %s
+player.unsupported_suffix, (N/A), (N/D)
+player.some_unsupported,Some options are not supported by this core,Algunas opciones no son compatibles con este núcleo
+player.core_message,%s,%s
+player.pause_onboarding,Menu: %s + %s · Fast forward: %s · Rewind: %s,Menú: %s + %s · Avance rápido: %s · Rebobinar: %s
+confirm.reset_title,Reset game,Reiniciar juego
+confirm.reset_body,Progress since your last save state will be lost.,Se perderá el progreso desde tu última ranura.
+confirm.reset_confirm,Reset,Reiniciar
+confirm.load_title,Load save state,Cargar ranura
+confirm.load_body,Load slot %d? Unsaved progress in the game will be replaced.,¿Cargar ranura %d? Se reemplazará el progreso no guardado.
+confirm.overwrite_title,Overwrite save state,Sobrescribir ranura
+confirm.overwrite_body,Replace slot %d with the current game state?,¿Reemplazar la ranura %d con el estado actual?
+confirm.delete_title,Delete save state,Eliminar ranura
+confirm.delete_body,Delete slot %d permanently?,¿Eliminar la ranura %d permanentemente?
+settings.aspect_core,Core,Núcleo
+settings.aspect_raw,Raw pixels,Píxeles
+home.add_games,ADD GAMES,AGREGAR JUEGOS
+home.empty_hint,"No games yet. Tap ADD GAMES to import NES, SNES, GB/GBC or GBA ROMs.","Aún no hay juegos. Toca AGREGAR JUEGOS para importar ROMs de NES, SNES, GB/GBC o GBA."
+home.importing,IMPORTING...,IMPORTANDO...
+home.import_choose,Choose ROM files or ZIP archives,Elige archivos ROM o ZIP
+home.import_added,Added %d game(s),Se agregaron %d juego(s)
+home.import_duplicates,Already in library (duplicate),Ya está en la biblioteca (duplicado)
+home.import_none,No supported games found,No se encontraron juegos compatibles
+home.import_errors,%d file(s) could not be imported,No se pudieron importar %d archivo(s)
+home.import_unavailable,Importing needs the web build,La importación requiere la versión web
+web.error_bridge,Web bridge unavailable,Puente web no disponible
+web.error_rom_missing,Game data missing. Import it again,Faltan los datos del juego. Impórtalo de nuevo
+web.error_core_missing,Core not available,Núcleo no disponible
+web.error_worker,Could not start the emulator worker,No se pudo iniciar el emulador
+web.error_load_failed,The core could not load this game,El núcleo no pudo cargar este juego
+player.saving,SAVING...,GUARDANDO...
+settings.language_help,Interface language,Idioma de la interfaz
+settings.display_mode_help,Screen scaling mode,Modo de escala de pantalla
+settings.aspect_mode,Aspect mode,Relación de aspecto
+settings.aspect_mode_help,How game video is fitted,Cómo se ajusta el video
+settings.ui_sound_help,Menu sound level,Volumen de sonidos del menú
+settings.ui_effects_help,Rainbow highlight and wipes,Brillo arcoíris y transiciones
+settings.touch_controls_help,On-screen gamepad visibility,Visibilidad del mando en pantalla
+settings.touch_opacity,Touch opacity,Opacidad táctil
+settings.touch_opacity_help,On-screen gamepad opacity,Opacidad del mando en pantalla
+settings.touch_scale,Touch scale,Tamaño táctil
+settings.touch_scale_help,On-screen gamepad size,Tamaño del mando en pantalla
+settings.touch_haptics,Touch haptics,Vibración táctil
+settings.touch_haptics_help,Vibrate on button presses,Vibrar al pulsar botones
+settings.core_options,Core options,Opciones de núcleo
+settings.core_options_help,Edit per-core options,Edita opciones por núcleo
+settings.controller_mapping,Controller mapping,Asignación de controles
+settings.controller_mapping_help,Remap physical gamepads,Reasigna mandos físicos
+settings.shaders,Shaders,Shaders
+settings.shaders_help,Default video shaders,Shaders de video predeterminados
+settings.add_games_help,Import ROMs or ZIP archives,Importa ROMs o archivos ZIP
+settings.manage_games,Manage games,Gestionar juegos
+settings.manage_games_help,Delete games and view storage,Elimina juegos y revisa almacenamiento
+settings.install_app,Install app,Instalar aplicación
+settings.install_app_help,Add to home screen,Añadir a la pantalla de inicio
+settings.installed,Installed,Instalada
+settings.install_prompt,Follow the browser prompt,Sigue el aviso del navegador
+settings.install_hint,Use Chrome menu: Add to Home screen,Usa el menú de Chrome: Añadir a pantalla principal
+settings.install_installed,Already installed,Ya está instalada
+settings.update_app,Update app,Actualizar aplicación
+settings.update_app_help,Reload with the new version,Recargar con la versión nueva
+settings.update_none,No update available,No hay actualización
+settings.about,About / licenses,Acerca de / licencias
+settings.about_help,App info and licenses,Información y licencias
+settings.about_text,Mimi Nano - web libretro frontend (NES SNES GB/GBC GBA). Built with Godot 4.8 (MIT). UI font: Press Start 2P (SIL OFL 1.1). Cores: Nestopia (GPL-2.0) Snes9x (Snes9x license) mGBA (MPL-2.0) Gambatte (GPL-2.0).,Mimi Nano - frontend libretro web (NES SNES GB/GBC GBA). Hecho con Godot 4.8 (MIT). Fuente: Press Start 2P (SIL OFL 1.1). Núcleos: Nestopia (GPL-2.0) Snes9x (licencia Snes9x) mGBA (MPL-2.0) Gambatte (GPL-2.0).
+settings.storage_usage,%s MB of %s MB used,%s MB de %s MB usados
+settings.storage_persistent,persistent,persistente
+settings.manage_empty,No games imported,Aún no hay juegos importados
+settings.game_deleted,Game deleted,Juego eliminado
+settings.shaders_saved,Shaders saved,Shaders guardados
+core_options.no_cache_short,launch once,lanzar una vez
+core_options.launch_once,Launch a game with %s once to load its options,Inicia un juego con %s una vez para cargar sus opciones
+confirm.delete_game_title,Delete game?,¿Eliminar juego?
+confirm.delete_game_body,Delete %s with its saves and save states?,¿Eliminar %s con sus partidas y estados guardados?

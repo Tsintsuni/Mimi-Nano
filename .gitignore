@@ -1,0 +1,25 @@
+# Generated build outputs
+build/
+.godot/
+node_modules/
+
+# Logs and temp
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+
+# ROMs and archives (never commit)
+*.nes
+*.unf
+*.sfc
+*.smc
+*.gb
+*.gbc
+*.gba
+*.zip
+*.7z
+*.rar
+
+# Local question notes
+docs/QUESTIONS.local.md

@@ -1,0 +1,215 @@
+extends Control
+
+## Core options browser (web version): lists the four catalog cores and opens
+## the shared options panel with definitions cached from the last session
+## (user://cache/core_options/<core>.json). There is no isolated option probe
+## on web; cores without a cache show a localized hint to launch a game once.
+
+signal back_requested
+
+const ActionHints = preload("res://src/ui/components/action_hints.gd")
+const CoreOptionsPanel = preload("res://src/ui/components/core_options_panel.gd")
+const PixelBackdrop = preload("res://src/ui/components/pixel_backdrop.gd")
+const SfxFeedback = preload("res://src/ui/components/sfx_feedback.gd")
+const CoreCatalog = preload("res://src/core/core_catalog.gd")
+
+var _title_label: Label
+var _scroll: ScrollContainer
+var _list: VBoxContainer
+var _status_label: Label
+var _back_button: Button
+var _hints: Label
+var _panel: Control
+var _core_buttons: Dictionary = {}
+var _selected_button: Button
+var _status_key := ""
+var _status_args: Array = []
+
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_build()
+	_refresh_texts()
+	_refresh_status()
+	_build_core_list()
+	Locale.locale_changed.connect(_on_locale_changed)
+	if not _core_buttons.is_empty():
+		(_core_buttons.values()[0] as Button).grab_focus()
+	else:
+		_back_button.grab_focus()
+
+
+func request_back() -> bool:
+	if _panel.visible:
+		_panel.handle_input(_back_event())
+		return true
+	_on_back_pressed()
+	return true
+
+
+func _back_event() -> InputEventAction:
+	var ev := InputEventAction.new()
+	ev.action = "mimi_back"
+	ev.pressed = true
+	return ev
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _panel.visible:
+		if _panel.handle_input(event):
+			get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("mimi_back"):
+		_on_back_pressed()
+		get_viewport().set_input_as_handled()
+
+
+func _build() -> void:
+	var background := ColorRect.new()
+	background.color = MimiPalette.INK
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(background)
+	add_child(PixelBackdrop.new())
+
+	_title_label = Label.new()
+	_title_label.position = Vector2(16, 3)
+	_title_label.add_theme_color_override("font_color", MimiPalette.ACCENT)
+	add_child(_title_label)
+
+	_scroll = ScrollContainer.new()
+	_scroll.position = Vector2(16, 28)
+	_scroll.size = Vector2(448, 176)
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_scroll.follow_focus = true
+	add_child(_scroll)
+
+	_list = VBoxContainer.new()
+	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_list.add_theme_constant_override("separation", 2)
+	_scroll.add_child(_list)
+
+	_status_label = Label.new()
+	_status_label.position = Vector2(16, 205)
+	_status_label.size = Vector2(448, 20)
+	_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_status_label.add_theme_color_override("font_color", MimiPalette.MIST)
+	_status_label.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
+	add_child(_status_label)
+
+	_back_button = Button.new()
+	_back_button.position = Vector2(16, 228)
+	_back_button.size = Vector2(448, 22)
+	_back_button.clip_text = true
+	_back_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_back_button.pressed.connect(_on_back_pressed)
+	SfxFeedback.attach(_back_button, "back")
+	add_child(_back_button)
+
+	_hints = ActionHints.new()
+	_hints.position = Vector2(16, 252)
+	_hints.size = Vector2(448, 14)
+	_hints.set_actions([
+		{ "text": "action.select", "action": "mimi_accept", "keyboard": "ENTER" },
+		{ "text": "action.back", "action": "mimi_back", "keyboard": "ESC" },
+	])
+	add_child(_hints)
+
+	_panel = CoreOptionsPanel.new()
+	_panel.name = "CoreOptionsPanel"
+	add_child(_panel)
+	_panel.closed.connect(_on_panel_closed)
+
+
+func _refresh_texts() -> void:
+	_title_label.text = Locale.t("core_options.screen_title")
+	_back_button.text = Locale.t("common.back")
+
+
+func _refresh_status() -> void:
+	_status_label.text = "" if _status_key.is_empty() else Locale.t(_status_key, _status_args)
+
+
+func _set_status(key: String, args: Array = []) -> void:
+	_status_key = key
+	_status_args = args
+	_refresh_status()
+
+
+func _on_locale_changed() -> void:
+	_refresh_texts()
+	_refresh_status()
+	for base: String in _core_buttons:
+		var button: Button = _core_buttons[base]
+		button.text = _core_label(base)
+
+
+func _core_label(base: String) -> String:
+	var core := CoreCatalog.find_core(base)
+	var core_name := str(core.get("name", base))
+	var defs := CoreOptions.get_cached_definitions(base)
+	if defs.is_empty():
+		return "%s (%s)" % [core_name, Locale.t("core_options.no_cache_short")]
+	return "%s (%d)" % [core_name, defs.size()]
+
+
+func _build_core_list() -> void:
+	for child: Node in _list.get_children():
+		_list.remove_child(child)
+		child.queue_free()
+	_core_buttons.clear()
+	for core: Dictionary in CoreCatalog.CORE_CATALOG:
+		var base := str(core["base"])
+		var button := Button.new()
+		button.custom_minimum_size = Vector2(0, 22)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.clip_text = true
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		button.text = _core_label(base)
+		button.pressed.connect(_on_core_selected.bind(base, button))
+		SfxFeedback.attach(button, "accept")
+		_list.add_child(button)
+		_core_buttons[base] = button
+
+
+func _on_core_selected(base: String, button: Button) -> void:
+	_selected_button = button
+	var defs := CoreOptions.get_cached_definitions(base)
+	if defs.is_empty():
+		var missing_name := str(CoreCatalog.find_core(base).get("name", base))
+		_set_status("core_options.launch_once", [missing_name])
+		return
+	_set_status("")
+	var core_name := str(CoreCatalog.find_core(base).get("name", base))
+	_panel.open_static(base, core_name, base, defs, button)
+
+
+func _on_panel_closed() -> void:
+	for base: String in _core_buttons:
+		(_core_buttons[base] as Button).text = _core_label(base)
+	if _selected_button != null and is_instance_valid(_selected_button):
+		_selected_button.grab_focus()
+
+
+func _on_back_pressed() -> void:
+	Sfx.play("back")
+	back_requested.emit()
+
+
+func get_ui_state() -> Dictionary:
+	return {
+		"title_label": _title_label,
+		"scroll": _scroll,
+		"list": _list,
+		"status_label": _status_label,
+		"back_button": _back_button,
+		"hints": _hints,
+		"panel": _panel,
+		"core_buttons": _core_buttons,
+		"selected_button": _selected_button,
+		"status_key": _status_key,
+		"status_args": _status_args,
+	}

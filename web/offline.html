@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
+	<meta name="theme-color" content="#ff8a2b">
+	<title>Mimi Nano - Offline</title>
+	<style>
+		html, body {
+			margin: 0; padding: 0; height: 100%; background: #12141c; color: #e8ecf4;
+			font-family: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+			display: flex; align-items: center; justify-content: center; text-align: center;
+			touch-action: none; overscroll-behavior: none; -webkit-user-select: none; user-select: none;
+		}
+		.card { padding: 24px; max-width: 420px; }
+		h1 { color: #ff8a2b; font-size: 22px; letter-spacing: 2px; margin: 0 0 16px; }
+		p { font-size: 14px; line-height: 1.6; margin: 0 0 12px; color: #9aa5bd; }
+		button {
+			margin-top: 16px; background: #1e2333; color: #e8ecf4; border: 2px solid #ff8a2b;
+			padding: 12px 20px; font: inherit; font-size: 14px; border-radius: 4px;
+		}
+		[lang-block] { display: none; }
+	</style>
+</head>
+<body>
+	<div class="card">
+		<div id="en">
+			<h1>MIMI NANO</h1>
+			<p>You are offline and this page has not been saved yet.</p>
+			<p>Reconnect to the internet to load the app. Once loaded, games you imported stay playable offline.</p>
+			<button onclick="location.reload()">RETRY</button>
+		</div>
+		<div id="es">
+			<h1>MIMI NANO</h1>
+			<p>No hay conexión y esta página aún no se ha guardado.</p>
+			<p>Vuelve a conectarte para cargar la aplicación. Una vez cargada, los juegos importados siguen disponibles sin conexión.</p>
+			<button onclick="location.reload()">REINTENTAR</button>
+		</div>
+	</div>
+	<script>
+		(function () {
+			var lang = (navigator.language || "en").toLowerCase();
+			var es = lang.indexOf("es") === 0;
+			document.documentElement.lang = es ? "es" : "en";
+			document.getElementById(es ? "es" : "en").style.display = "block";
+		})();
+	</script>
+</body>
+</html>

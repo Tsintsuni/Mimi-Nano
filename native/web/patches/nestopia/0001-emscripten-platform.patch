@@ -1,0 +1,19 @@
+diff --git a/libretro/Makefile b/libretro/Makefile
+index 55ea240..eb1eba2 100644
+--- a/libretro/Makefile
++++ b/libretro/Makefile
+@@ -59,8 +59,13 @@ filter_out2 = $(call filter_out1,$(call filter_out1,$1))
+ unixpath = $(subst \,/,$1)
+ unixcygpath = /$(subst :,,$(call unixpath,$1))
+ 
++# Emscripten
++ifeq ($(platform), emscripten)
++	TARGET := $(TARGET_NAME)_libretro_$(platform).bc
++	STATIC_LINKING = 1
++
+ # Unix
+-ifeq ($(platform), unix)
++else ifeq ($(platform), unix)
+ 	TARGET := $(TARGET_NAME)_libretro.so
+ 	fpic := -fPIC
+ 	SHARED := -shared -Wl,-version-script=link.T -Wl,-no-undefined

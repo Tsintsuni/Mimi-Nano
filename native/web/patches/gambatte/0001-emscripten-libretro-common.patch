@@ -1,0 +1,15 @@
+diff --git a/Makefile.common b/Makefile.common
+index 67cae25..509de11 100644
+--- a/Makefile.common
++++ b/Makefile.common
+@@ -57,7 +57,9 @@ ifeq ($(HAVE_NETWORK),1)
+ 		$(CORE_DIR)/../libretro/link_infrared.cpp
+ endif
+ 
+-ifneq ($(STATIC_LINKING), 1)
++# Emscripten builds a single static module; include libretro-common helpers in
++# the core archive so the module links without a separate frontend copy.
++ifneq ($(or $(filter-out 1,$(STATIC_LINKING)),$(filter emscripten,$(platform))),)
+ 	SOURCES_C += \
+ 		$(LIBRETRO_COMM_DIR)/compat/compat_posix_string.c \
+ 		$(LIBRETRO_COMM_DIR)/compat/compat_snprintf.c \
