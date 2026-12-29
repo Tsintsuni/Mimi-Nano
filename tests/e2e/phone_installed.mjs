@@ -213,17 +213,23 @@ async function frameActivity(page, cdp, label) {
 	const a = path.join(shotDir, "installed_" + label + "_a.png");
 	const b = path.join(shotDir, "installed_" + label + "_b.png");
 	phoneScreenshot(a);
-	// Tap DOWN then A on the touch pad so menu/title screens visibly move or
-	// advance (some titles open on a static language-select screen where
-	// START alone does nothing).
-	const s = await waitSnap(page, (x) => x.ui && x.ui.touchpad_buttons, 3000, "touchpad for input");
-	const down = findRect(s.ui.touchpad_buttons, (b) => b.id === "down");
-	const aBtn = findRect(s.ui.touchpad_buttons, (b) => b.id === "a");
-	if (down) { await tapRect(page, cdp, down, 70); await sleep(250); }
-	if (aBtn) await tapRect(page, cdp, aBtn, 70);
-	await sleep(1000);
-	phoneScreenshot(b);
-	return await diffRatio(a, b);
+	let best = 0;
+	for (let attempt = 0; attempt < 3; attempt++) {
+		// Tap DOWN then A on the touch pad so menu/title screens visibly move or
+		// advance (some titles open on a static language-select screen where
+		// START alone does nothing). A slow logo/intro can stay static for more
+		// than one second, so sample up to three 1.2 s windows.
+		const s = await waitSnap(page, (x) => x.ui && x.ui.touchpad_buttons, 3000, "touchpad for input");
+		const down = findRect(s.ui.touchpad_buttons, (b) => b.id === "down");
+		const aBtn = findRect(s.ui.touchpad_buttons, (b) => b.id === "a");
+		if (down) { await tapRect(page, cdp, down, 70); await sleep(220); }
+		if (aBtn) await tapRect(page, cdp, aBtn, 70);
+		await sleep(1200);
+		phoneScreenshot(b);
+		best = Math.max(best, await diffRatio(a, b));
+		if (best > 0.002) break;
+	}
+	return best;
 }
 
 async function selectSystem(page, cdp, want) {
@@ -351,6 +357,15 @@ async function main() {
 	const homeShot = path.join(shotDir, "installed_portrait_home.png");
 	phoneScreenshot(homeShot);
 	report.home_ui = snap.ui;
+	const homePng = decodePng(fs.readFileSync(homeShot));
+	const pixelAt = (img, x, y) => {
+		const i = (Math.max(0, Math.min(img.height - 1, Math.round(y))) * img.width + Math.max(0, Math.min(img.width - 1, Math.round(x)))) * 4;
+		return [img.rgba[i], img.rgba[i + 1], img.rgba[i + 2]];
+	};
+	const statusPx = pixelAt(homePng, homePng.width * 0.5, 30);
+	const navPx = pixelAt(homePng, homePng.width * 0.15, homePng.height - 20);
+	checks.ok(statusPx.every((v) => v <= 2), "installed portrait status bar is pure black (" + JSON.stringify(statusPx) + ")");
+	checks.ok(navPx.every((v) => v <= 2), "installed portrait navigation bar is pure black (" + JSON.stringify(navPx) + ")");
 
 	// Service worker cache completeness (used later by the offline launch).
 	let ci = await cacheInfo(page);
@@ -372,6 +387,8 @@ async function main() {
 	checks.ok(Number(game.audio_frames_pulled) > 0, "audio frames are pulled in the installed PWA (" + game.audio_frames_pulled + ")");
 	const gameButtons = (game.ui.touchpad_buttons || []).map((b) => b.id);
 	checks.ok(gameButtons.includes("rewind") && gameButtons.includes("fast_forward") && gameButtons.includes("pause"), "installed game touch deck exposes Rebobinar / Men? / Avance r?pido");
+	const instSel = findRect(game.ui.touchpad_buttons, (b) => b.id === "select"), instStart = findRect(game.ui.touchpad_buttons, (b) => b.id === "start");
+	checks.ok(instSel && instSel.label === "SELECT" && instStart && instStart.label === "START", "installed portrait touch deck labels SELECT and START in es_MX");
 	checks.ok(Number(game.audio_output_latency_ms) > 0 && Number(game.video_delay_ms) > 0 && Math.abs(Number(game.video_delay_ms) - (Number(game.audio_pipeline_ms) - 20)) <= 20, "installed PWA aligns video delay with measured audio pipeline (" + game.audio_pipeline_ms + " ms audio, " + game.video_delay_ms + " ms video delay)");
 	const vp = game.video_rect || {};
 	checks.ok(vp.w >= game.ui_size[0] - 2 && vp.y <= 16 && vp.y + vp.h <= game.ui_size[1] * 0.62, "portrait game video fills the top band (" + JSON.stringify(vp) + ")");
@@ -400,9 +417,16 @@ async function main() {
 	checks.ok(Math.abs(lv.x - (landAfter.ui_size[0] - lv.w) / 2) < 2 && lv.y >= 20 && lv.y + lv.h <= landAfter.ui_size[1] + 1 && lv.h < landAfter.ui_size[1], "landscape video is aspect-fit in the centre region between controls (" + JSON.stringify(lv) + ")");
 	const lpad = landAfter.ui.touchpad_buttons || [];
 	checks.ok(lpad.length >= 8 && lpad.every((b) => b.w >= 44 && b.h >= 44 && b.x >= -1 && b.y >= -1 && b.x + b.w <= landAfter.ui_size[0] + 1 && b.y + b.h <= landAfter.ui_size[1] + 1), "landscape touch controls are >= 44px and inside the window (" + lpad.length + " controls)");
+	const landSel = findRect(lpad, (b) => b.id === "select"), landStart = findRect(lpad, (b) => b.id === "start");
+	checks.ok(landSel && landSel.label === "SELECT" && landStart && landStart.label === "START", "installed landscape touch deck labels SELECT and START in es_MX");
 	checks.ok(lpad.every((b) => !(b.x < lv.x + lv.w && lv.x < b.x + b.w && b.y < lv.y + lv.h && lv.y < b.y + b.h)), "landscape touch controls never overlap the game video (installed standalone)");
 	report.steps.push({ phase: "online-landscape-game", ui_size: landAfter.ui_size, video: lv, touch_buttons: lpad.length });
 	phoneScreenshot(path.join(shotDir, "installed_landscape_game.png"));
+	const landPng = decodePng(fs.readFileSync(path.join(shotDir, "installed_landscape_game.png")));
+	const landNavPx = pixelAt(landPng, landPng.width - 20, landPng.height * 0.5);
+	const landStatusPx = pixelAt(landPng, landPng.width * 0.5, 15);
+	checks.ok(landNavPx.every((v) => v <= 2), "installed landscape navigation bar is pure black (" + JSON.stringify(landNavPx) + ")");
+	checks.ok(landStatusPx.every((v) => v <= 2), "installed landscape status bar is pure black (" + JSON.stringify(landStatusPx) + ")");
 	const psL = await pauseByTouch(page, await cdpFor(page));
 	checks.ok(psL.ui.pause_buttons.length >= 6 && new Set(psL.ui.pause_buttons.map((b) => Math.round(b.x))).size === 2, "landscape pause menu uses the 2-column grid");
 	phoneScreenshot(path.join(shotDir, "installed_landscape_pause.png"));

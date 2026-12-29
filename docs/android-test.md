@@ -609,3 +609,82 @@ smoke 4/4 (Gambatte, mGBA, Nestopia, Snes9x); `pwa_smoke` 32/32;
 - Installed WebAPK updated to `d2a5bf3` and re-verified: `phone_installed`
   51/51, including portrait/landscape non-overlap and airplane-mode cold start
   with the 103-title library.
+
+
+## Follow-up 36 - pure black system bars, gesture-first Settings, English Select/Start labels, Spanish README (2026-12-29)
+
+- **Black PWA border:** `web/head_include.html`, `export_presets.cfg`,
+  `web/offline.html`, `web/mimi.css` and `scripts/post_export.mjs` set
+  `theme-color` / manifest `theme_color` to `#000000`; splash
+  `background_color` remains `#12141c` and in-app orange accents are
+  unchanged. Chrome's status bar followed the new meta immediately, but the
+  WebAPK shell kept `rgba(255,138,43,1)` in its WebAPK metadata
+  (`chrome://webapks` showed the old theme and its manual update stayed
+  Pending), so the navigation bar remained orange. The old WebAPK
+  (`org.chromium.webapk.a51174e7cb6ba3df4_v2`) was uninstalled and reinstalled
+  from the Pages origin (`?mimi_test=1` -> Home INSTALAR APLICACI?N ->
+  Android "Instalar" dialog) as
+  `org.chromium.webapk.aa27dcb50f148b24c_v2` (firstInstallTime
+  2026-12-29 10:26:26); the shared 103-title IndexedDB library survived.
+  Verified on screenshots: portrait and landscape status/navigation bars are
+  `[0,0,0]` (old build sampled `[255,138,43]` on the bottom/right bar).
+  `pwa_smoke` 32/32 asserts meta `#000000`; `phone_installed` asserts
+  `#000000`, splash `#12141c` and black-bar pixels in portrait and landscape.
+- **Gesture-first Settings:** new pure `touch_gesture.gd` (tested headless),
+  `touch_scroll.gd` touch layer, `option_picker_sheet.gd` bottom sheet and
+  `edge_swipe_back.gd`. Applied to Settings, Manage Games, About/Licenses,
+  Core Options (+ its panel/category/description), Controller Mapping (+ its
+  profile picker) and Shaders (+ its panel). Dragging anywhere over a row
+  scrolls with fling inertia and clamps at the ends; drags never activate or
+  focus a row (pre-drag focus is restored), and emulated mouse events over the
+  active list are suppressed so a clamped drag that returns to its start cannot
+  press a row. Taps within 10 px slop activate; 2-option rows toggle directly;
+  3+ option rows open a scrollable single-choice bottom sheet with 52-56 px
+  rows, wrapped labels and a `> ` selected marker; one tap selects. Horizontal
+  swipe on a value row steps values. Swiping right from the list's left edge
+  backs out of Settings/sub-screens/overlays/pickers/modals; Android back
+  closes the picker first. Settings rows are 56 px (48-52 in compact
+  landscape), help text wraps to two 11 px lines in portrait/normal landscape
+  (32/28 px band) and remains single-line in compact landscape. Keyboard,
+  gamepad and mouse behavior is unchanged.
+- **Select/Start labels:** `touch.select` = `SELECT` and `touch.start` =
+  `START` in en and es_MX; `controls.action_select` = `Select` and
+  `controls.action_start` = `Start` in both locales. Landscape Select/Start
+  pills widened and meta labels shrink to 8 px if needed; `touchpad_buttons`
+  debug entries now include the localized `label`.
+- **README:** `README.md` fully translated to Spanish.
+- **Desktop (commit `5b945aaa710f` detailed):**
+  `powershell -ExecutionPolicy Bypass -File scripts\test_all.ps1` ->
+  **ALL SUITES PASSED**: `godot --import`; `run_tests` 373/373; core smoke
+  4/4; `pwa_smoke` 32/32; `slice_gb` 26/26; `library_flow` 46/46;
+  `touch_flow` 26/26; `android_polish` 35/35; `error_flows` 16/16;
+  `stress` 10/10; `media_settings` 11/11; `settings_touch` 48/48;
+  `responsive_flow` 80/80; `touch_home` 33/33; `transport_flow` 27/27;
+  `core_matrix` 76/76. `settings_touch` covers drag-over-row fling without
+  activation, clamped drag returning to start, direct 2-option toggle, 4-option
+  bottom sheet selection + focus restore, horizontal value swipes, picker edge
+  close, Manage Games drag/edge back, About edge back, Core Options edge back,
+  Controller Mapping drag/picker/capture edges, Shader panel picker/edge and
+  Settings edge back to Home.
+- **Phone (moto g34 5G, Chrome 159, local build/web over adb reverse):**
+  `phone_responsive` 42/42 (adds portrait Settings 56 px rows, 32 px help band,
+  bottom-sheet picker screenshot/selection/restore, picker edge close, drag
+  fling 184 px without toggling ui_sound, edge back to Home),
+  `phone_controls` 43/43 (SELECT/START labels in portrait and landscape;
+  audio lead avg 58 ms, output latency 191.7 ms, pipeline 249.7 ms, video delay
+  229.7 ms, residual 20 ms, drops 0, underruns +1; FF 245 emu fps; rewind
+  589 -> 545; portrait gap 37 px, landscape gap 153 px, video 303.3x273 at
+  (256.8,54) in 817x327). `phone_installed` 58/58 on the Pages origin:
+  WebAPK `org.chromium.webapk.aa27dcb50f148b24c_v2`, standalone 411x817,
+  es_MX, 103-title library, portrait/landscape black status and navigation
+  bars `[0,0,0]`, SELECT/START labels on the installed touch deck, Game Boy
+  frames animating (39.61% pixel diff after retrying slow intro screens),
+  landscape video 365.6x329 at (225.7,54), pause/exit, airplane mode cold
+  start from the home-screen icon with all 103 titles and offline GBA play.
+  Rotation left back to auto (`accelerometer_rotation=1`), airplane off.
+- **Pages deployment (commit `5b945aaa710f`):** `build/web` 44 files,
+  61,290,152 bytes, 0 forbidden files; `version.json` matches
+  `5b945aaa710f`; source archive
+  `/source/mimi-nano-source-5b945aaa710f.tar.gz` 20,949,240 bytes HTTP 200;
+  manifest theme `#000000`, background `#12141c`; live `phone_installed`
+  58/58 and phone tests above run against the deployed build.

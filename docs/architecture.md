@@ -319,13 +319,21 @@ keeps `errors` for `pollSessionEvents`.
 - `InputMode`: ignores Godot's emulated mouse events from touch
   (`device == -1`) so `touch_active` stays true and the auto touch gamepad
   stays visible.
-- Settings screen: scrollable list of ChoiceRow/Button rows (language, screen
+- Settings screen: gesture-scrolled list of ChoiceRow/Button rows (language, screen
   size, aspect mode, UI sound, UI effects, touch controls/opacity/scale/
   haptics, core options, controller mapping, shaders, add games, manage games,
   install app, update app, about/licenses, BACK). Overlays: manage games
   (list + delete confirm + storage usage), about/licenses text, ConfirmModal,
   ShaderPanel. Focus/scroll state returned via `get_settings_state()` and
   restored through `restore_state` when returning from sub-screens.
+  `TouchScroll` (raw ScreenTouch/ScreenDrag with fling inertia, clamped
+  drag-anywhere scrolling, tap-vs-drag slop, horizontal value swipe, slim
+  scroll cue, emulated-mouse suppression and focus restore) wraps every
+  Settings-family list and overlay list; `OptionPickerSheet` opens for
+  ChoiceRow/OptionRow with 3+ options (2-option rows toggle directly) and
+  blocks underlying scrollers through root meta `mimi_option_picker_open`;
+  `EdgeSwipeBack` handles list-less modals. Left-edge swipe right invokes
+  `request_back()`/close callbacks.
 - `CoreSettings`: lists the four catalog cores with cached definition counts;
   opens `CoreOptionsPanel.open_static`; empty cache shows the localized
   "launch a game with X once" hint.
@@ -333,7 +341,7 @@ keeps `errors` for `pollSessionEvents`.
   D-pad 3x3 grid of 64 px cells with a dead center, A/B cluster 74 px face
   buttons (>= 64 px), Select/Start 128x56 bottom row. Landscape overlay:
   D-pad 64 px cells left, A/B 74 px right, MENU 96x48 top center, Select/Start
-  84x52/72x52, shoulders 116x52 corners; compact browser landscape (height
+  62-92x52 / 56-84x52, shoulders 116x52 corners; compact browser landscape (height
   < 360) keeps every target >= 44 px. Also see the responsive `Ui` section
   above.
 
@@ -443,7 +451,7 @@ hex), name, title, ext, system, size, addedAt, data: ArrayBuffer}`) and `meta`
   translate prompt in tabs and the installed PWA), patches the manifest
   (`id:"./"`, `start_url:"./index.html"`, `scope:"./"`, name/short_name
   `Mimi Nano`, `display:"standalone"`, `orientation:"any"`, orange
-  `theme_color:"#ff8a2b"`, dark `background_color:"#12141c"`, curated icon
+  `theme_color:"#000000"` (pure black system bars), dark `background_color:"#12141c"`, curated icon
   list pointing only at `icons/icon_{144,192,512}.png` and
   `icons/icon_maskable_512.png`), rewrites the generated
   service worker `CACHED_FILES` to precache the whole app: HTML/JS/wasm/pck,

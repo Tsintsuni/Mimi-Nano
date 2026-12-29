@@ -1076,7 +1076,8 @@ spec above. They are authoritative over the earlier sections when they differ.
 - `mimi_bridge.js` posts `"claim"` to `registration.active` once
   `navigator.serviceWorker.ready` resolves so the first visit becomes
   controlled without a second reload.
-- Manifest is patched with short_name, `scope`, `theme_color` #ff8a2b,
+- Manifest is patched with short_name, `scope`, `theme_color` #000000
+  (pure black system bars; splash `background_color` stays ink #12141c),
   192 and maskable 512 icons.
 - Install: bridge captures `beforeinstallprompt` (`canInstall()` 1/0,
   `promptInstall()`); Settings INSTALL APP shows `settings.install_hint` when
@@ -1448,3 +1449,58 @@ final build: `phone_controls` 41/41 (portrait audio pipeline 254.2 ms vs
 video delay 234.2 ms, residual 20 ms), `phone_responsive` 35/35,
 `phone_matrix` 149/149, `phone_shader` 12/12 landscape + 12/12 portrait,
 `phone_installed` 51/51, `phone_roms` 103/103 unique titles.
+
+
+## Follow-up 36 - pure black PWA system bars, gesture-first Settings touch UI, English Select/Start labels, Spanish README (2026-12-29)
+
+- **Black PWA border:** `web/head_include.html`, the inline snippet in
+  `export_presets.cfg`, `web/offline.html` and `web/mimi.css`/manifest use
+  `theme-color`/`theme_color` `#000000` while splash `background_color`
+  remains `#12141c`; in-app orange accents are unchanged. Chrome status bar
+  follows the page meta immediately; the Android navigation bar follows the
+  WebAPK manifest metadata, so the old WebAPK was uninstalled and reinstalled
+  from Pages (`org.chromium.webapk.aa27dcb50f148b24c_v2`) to get both bars
+  pure black; the shared 103-title IndexedDB library survived. `pwa_smoke`
+  and `phone_installed` assert `#000000` and sample portrait/landscape
+  screenshots for pure-black status/navigation bars.
+- **Gesture-first Settings (`touch_gesture.gd`, `touch_scroll.gd`,
+  `option_picker_sheet.gd`, `edge_swipe_back.gd`):** Settings, Core Options,
+  Controller Mapping, Shaders, Manage Games, About/Licenses and the
+  shader/core-option panels share a touch layer that captures raw
+  `ScreenTouch`/`ScreenDrag` and swallows Godot's emulated mouse events over
+  the active list. Vertical drag anywhere (including on a row) scrolls with
+  fling inertia, clamps at both ends and draws a slim scroll-position cue;
+  drags never focus or activate rows, and focus returns to the pre-drag row.
+  Two-option `ChoiceRow`/`OptionRow` toggle directly on tap; three-or-more
+  open a single-choice bottom sheet (56 px rows, wrapped labels, check marker,
+  scrollable, tap outside or Close cancels) and horizontal swipe on a value
+  row steps it. Left-edge swipe right backs out of screens, sub-screens,
+  overlays, pickers and modals (modals without a list use `EdgeSwipeBack`).
+  Settings rows are 52-56 px, help text wraps to two readable lines in
+  portrait/normal landscape (compact landscape stays single-line), overlays
+  and panels are touch-scrollable, and keyboard/gamepad focus and cycling are
+  unchanged. `OptionPickerSheet` is added to the active screen root and sets
+  `mimi_option_picker_open` meta so every scroller underneath ignores input
+  while it is open; screen `request_back()` closes it first.
+- **Controller labels:** `touch.select` is `SELECT` and `touch.start` is
+  `START` in both locales (was `SEL`/`INICIO` in es_MX); controller mapping
+  rows use `Select` and `Start` in both locales. Landscape Select/Start pills
+  were widened (62-92 / 56-84 px) and the meta label shrinks to 8 px if a
+  compact target is narrower. Debug `touchpad_buttons` include localized
+  `label`; layout and phone tests check SELECT/START in both orientations.
+- **Spanish README:** `README.md` is fully translated to Spanish (features,
+  quick start, Pages install, Android USB install, tests, docs, limitations).
+- **Verification:** desktop `scripts/test_all.ps1` ALL SUITES PASSED:
+  `run_tests` 373 checks, core smoke 4/4, `pwa_smoke` 32, `slice_gb` 26,
+  `library_flow` 46, `touch_flow` 26, `android_polish` 35, `error_flows` 16,
+  `stress` 10, `media_settings` 11, new `settings_touch` 48,
+  `responsive_flow` 80, `touch_home` 33, `transport_flow` 27,
+  `core_matrix` 76. Phone (moto g34 5G, Chrome 159): `phone_responsive`
+  42/42, `phone_controls` 43/43 (labels SELECT/START, audio lead avg 58 ms,
+  output latency 191.7 ms, pipeline 249.7 ms, video delay 229.7 ms, drops 0,
+  underruns +1), `phone_installed` 58/58 (portrait and landscape black bars,
+  SELECT/START labels in es_MX, 103-title library, offline cold start).
+  Pages deployed commit `5b945aaa710f` with source archive
+  `/source/mimi-nano-source-5b945aaa710f.tar.gz`; `phone_responsive.mjs`
+  covers on-device Settings drag/fling, bottom-sheet selection, picker edge
+  close and Settings edge back. See `docs/android-test.md`.
