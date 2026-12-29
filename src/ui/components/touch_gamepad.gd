@@ -29,6 +29,7 @@ var _safe_css: Dictionary = {"left": 0.0, "top": 0.0, "right": 0.0, "bottom": 0.
 var _area_video_rect := Rect2()
 var _layout_signature := ""
 var _haptic_count := 0
+var _dirty_requests := 0
 
 # Test hooks for driving the layout headlessly without the App/JS metrics.
 var test_force_active := false
@@ -43,11 +44,25 @@ func _init() -> void:
 	visible = false
 
 
+## Marks the overlay dirty AND asks App to repaint the cached UI SubViewport
+## (idle gameplay uses UPDATE_DISABLED, so a bare queue_redraw() would keep
+## the stale pre-rotation/pre-geometry button positions on screen).
+func _mark_dirty() -> void:
+	_dirty_requests += 1
+	queue_redraw()
+	var node: Node = get_parent()
+	while node != null:
+		if node.has_method("_request_ui_redraw"):
+			node.call("_request_ui_redraw")
+			return
+		node = node.get_parent()
+
+
 func _ready() -> void:
 	_bridge = WebBridge.new()
 	InputMode.mode_changed.connect(_on_external_state_changed)
 	Config.changed.connect(_on_config_changed)
-	Locale.locale_changed.connect(queue_redraw)
+	Locale.locale_changed.connect(_mark_dirty)
 	Ui.changed.connect(_on_ui_changed)
 	_rebuild_layout(true)
 
@@ -131,7 +146,7 @@ func _rebuild_layout(force: bool) -> void:
 	for retro: Variant in _pressed.keys():
 		if TouchLayout.button_for_libretro(_layout, int(retro)).is_empty():
 			_pressed.erase(retro)
-	queue_redraw()
+	_mark_dirty()
 
 
 func _on_ui_changed() -> void:
@@ -158,7 +173,7 @@ func reset_state() -> void:
 	_finger_pause = -1
 	_transport_fingers.clear()
 	_pressed.clear()
-	queue_redraw()
+	_mark_dirty()
 	for raw: Variant in held_transport:
 		transport_released.emit(str(raw))
 
@@ -224,7 +239,7 @@ func _handle_down(index: int, position: Vector2) -> void:
 		return
 	_finger_button[index] = id
 	_haptic()
-	queue_redraw()
+	_mark_dirty()
 	if id == "pause":
 		# Emit only after our own state is consistent: the Player pauses and
 		# resets/hides the gamepad synchronously in the signal handler.
@@ -240,7 +255,7 @@ func _handle_up(index: int) -> void:
 	_finger_button.erase(index)
 	if not id.is_empty():
 		_release_button_for_finger(index, id)
-	queue_redraw()
+	_mark_dirty()
 
 
 func _handle_drag(index: int, position: Vector2) -> void:
@@ -260,19 +275,19 @@ func _handle_drag(index: int, position: Vector2) -> void:
 		_release_button_for_finger(index, current_id)
 	if next_id.is_empty():
 		_finger_button[index] = ""
-		queue_redraw()
+		_mark_dirty()
 		return
 	if _is_button_held_by_other(next_id, index):
 		_finger_button[index] = ""
-		queue_redraw()
+		_mark_dirty()
 		return
 	if not _press_button_for_finger(index, next_id):
 		_finger_button[index] = ""
-		queue_redraw()
+		_mark_dirty()
 		return
 	_finger_button[index] = next_id
 	_haptic()
-	queue_redraw()
+	_mark_dirty()
 	if next_id == "pause":
 		pause_requested.emit()
 
@@ -433,5 +448,6 @@ func get_ui_state() -> Dictionary:
 		"safe_css": _safe_css.duplicate(),
 		"video_rect": _area_video_rect,
 		"haptic_count": _haptic_count,
+		"dirty_requests": _dirty_requests,
 		"test_force_active": test_force_active,
 	}

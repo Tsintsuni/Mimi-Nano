@@ -557,12 +557,20 @@ hex), name, title, ext, system, size, addedAt, data: ArrayBuffer}`) and `meta`
 - **Transport:** `TouchLayout` adds `rewind`, `pause`, `fast_forward` to
   every system layout; labels use `label_key` resolved through `Locale` in
   `TouchGamepad._draw()` (font shrinks down to 8 px to fit). Portrait
-  transport row sits above an optional separate L/R row; landscape places it
-  between shoulders or on a second row. `TouchGamepad` emits
+  transport row sits above an optional separate L/R row. Landscape
+  is non-overlapping: `PlayerLayout.landscape_regions()` returns a top strip
+  (shoulders + SEL/START + centered transport dock) and left/right side
+  panels (D-pad / face), and `PlayerLayout.video_rect()` fits the game only
+  inside the centre rect. `TouchGamepad._mark_dirty()` asks App to repaint
+  the SubViewport (`_request_ui_redraw`) whenever the layout or state changes
+  so the cached idle UI texture cannot keep stale button positions over the
+  picture (debug counter `touchpad_dirty_requests`). `TouchGamepad` emits
   `transport_pressed/released`; `Player` gates hold FF (4x, muted) and hold
   rewind (worker `rewind_start`/`rewind_stop`; `stepRewind()` restores
   backwards every 70 ms after a 180 ms tap guard, runs one frame per restore
   for the visible picture, clears audio; stop truncates newer entries).
+  App's frame-gap background detection threshold is 900 ms (Chrome Android
+  can keep rendering ~1 s into the HOME transition with a debugger attached).
 - **A/V sync:** `web/mimi_bridge.js` `scheduleWebAudio` computes
   `audioAheadMs` as chunk start lead, `audioOutputLatencyMs`,
   `audioPipelineMs`, and sets `audioSyncDelayMs = max(0, min(320,
@@ -582,3 +590,9 @@ hex), name, title, ext, system, size, addedAt, data: ArrayBuffer}`) and `meta`
   writes `version.json`/`.nojekyll`, checks 0 forbidden files, pushes main and
   force-pushes only `build/web` to orphan `gh-pages`. Live site:
   `https://tsintsuni.github.io/Mimi-Nano/`.
+
+### Follow-up 35b - controller layout never overlaps the game screen
+- Portrait: stale cached SubViewport drawing fixed by `TouchGamepad._mark_dirty()` requesting App redraw; transport and all controls sit below the video deck (123x52 transport row, 37 px gap).
+- Landscape: `PlayerLayout.landscape_regions()` reserves a top strip (shoulders/SEL/START + centered Rebobinar/Menú/Avance rápido) and left/right panels (D-pad/face); `video_rect` fits only the centre rect, so controls never overlap the picture. Phone landscape 817x327 video 303.3x273 at (256.8,54), transport dock gap 153 px.
+- App background frame-gap threshold 900 ms so Chrome HOME/return auto-pause works reliably; portrait Home system chips 104 px strip (48 px per chip).
+- Verification: headless 304; responsive_flow 80; transport_flow 27; phone_controls 41; phone_responsive 35; phone_matrix 149/149.

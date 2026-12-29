@@ -391,16 +391,17 @@ async function main() {
 		snap = await waitForSnapshot(page, (s) => s.screen === "player" && s.startup_state === 1 && s.frames_presented >= 10, 40000, "relaunch for rotation");
 		const rotRom = snap.active_rom_id;
 		await page.setViewportSize({ width: 914, height: 411 });
-		snap = await waitForSnapshot(page, (s) => s.ui_size && s.ui_size[0] === 914 && s.ui_size[1] === 411 && s.ui_orientation === "landscape" && s.video_rect && Math.abs(s.video_rect.h - 411) < 1.5, 8000, "rotated to landscape");
+		snap = await waitForSnapshot(page, (s) => s.ui_size && s.ui_size[0] === 914 && s.ui_size[1] === 411 && s.ui_orientation === "landscape" && s.video_rect && s.video_rect.w > 100 && s.video_rect.h > 100, 8000, "rotated to landscape");
 		checks.ok(snap.screen === "player" && snap.startup_state === 1 && snap.active_rom_id === rotRom, "rotating to landscape keeps the running session");
 		const landVideo = snap.video_rect;
-		checks.ok(landVideo.y === 0 && Math.abs(landVideo.x - (914 - landVideo.w) / 2) < 1.5, "landscape video is aspect-fit and centered in the window (" + JSON.stringify(landVideo) + ")");
+		checks.ok(landVideo.y >= 20 && landVideo.y + landVideo.h <= 411 && landVideo.h < 411 && Math.abs(landVideo.x - (914 - landVideo.w) / 2) < 1.5, "landscape video is aspect-fit in the control-free centre region (" + JSON.stringify(landVideo) + ")");
 		const framesAtRotate = Number(snap.frames_presented);
 		await sleep(900);
 		const afterRotate = await snapshot(page);
 		checks.ok(Number(afterRotate.frames_presented) > framesAtRotate + 5, "frames keep presenting after rotation (" + framesAtRotate + " -> " + afterRotate.frames_presented + ")");
 		const landPad = afterRotate.ui.touchpad_buttons || [];
 		layoutOk(checks, "landscape touch controls after rotation: >= 48px, no overlap, inside the window", landPad, { x: 0, y: 0, w: 914, h: 411 }, 48);
+		checks.ok(landPad.every((b) => !overlaps(b, landVideo)), "landscape touch controls never overlap the game video (top strip + side panels)");
 		await page.screenshot({ path: path.join(SHOTS, "landscape_player.png") });
 		// Pause menu in landscape: 2x4 grid.
 		await tapRect(page, cdp, byId(landPad, "pause"));

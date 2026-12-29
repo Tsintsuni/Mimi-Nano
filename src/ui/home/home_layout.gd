@@ -207,7 +207,7 @@ func compute_geometry(tab: int) -> Dictionary:
 	var add_rect := Rect2()
 	var content_top := header_rect.end.y + (4.0 if compact else 6.0)
 	var content := Rect2(safe.position.x + margin, content_top, wide, maxf(80.0, top_limit - content_top))
-	var systems_h := (100.0 if portrait else (44.0 if compact else 50.0))
+	var systems_h := (104.0 if portrait else (44.0 if compact else 50.0))
 	var systems_rect := Rect2()
 	var body_top := content.position.y
 	if tab == 0:

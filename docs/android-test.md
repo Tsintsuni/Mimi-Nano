@@ -398,9 +398,9 @@ App code commit `d84af60` (Pages origin `https://tsintsuni.github.io/Mimi-Nano/`
   411x914 test viewport / bottom of the 411x817 standalone window. Old header
   tab row and hint label are removed from Home.
 - `Sistemas` tab: all available systems are a 2x2 grid of large chips with
-  counts (`GB 32`, `GBA 39`, `NES`, `SNES`) on portrait and a single 4-chip
-  row on landscape; tapping a chip selects it (selected chip keeps its
-  highlight; no second tap needed to focus games).
+  counts (`GB 32`, `GBA 39`, `NES`, `SNES`, 104 px strip -> each 48 px high)
+  on portrait and a single 4-chip row on landscape; tapping a chip selects it
+  (selected chip keeps its highlight; no second tap needed to focus games).
 - Game grid: scrollable cover tiles in both orientations (portrait 3 cols
   122x163 at 411 px; landscape 5 cols with centered tile widths). Touch drag
   + fling with inertia (phone: one fling moved 371 px and settled; desktop
@@ -418,8 +418,11 @@ App code commit `d84af60` (Pages origin `https://tsintsuni.github.io/Mimi-Nano/`
   previously `max_lines_visible=0` hid it), empty FAVORITES shows its hint.
 - Phone screenshots: `build/screenshots/phone/controls_home.png`,
   `controls_home_systems.png`, `controls_home_scrolled.png`,
-  `controls_favorite_sheet.png`; desktop `build/screenshots/responsive/
-  portrait_home_android*.png`, `portrait_home_favorite_sheet.png`.
+  `controls_favorite_sheet.png`, `controls_portrait_player.png` (revised:
+  transport row below the video), `controls_rewinding.png` and updated
+  landscape screenshot `controls_landscape_player.png`; desktop
+  `build/screenshots/responsive/portrait_home_android*.png`,
+  `portrait_home_favorite_sheet.png`.
 
 ### Audio/video sync: root cause and fix
 
@@ -444,12 +447,13 @@ App code commit `d84af60` (Pages origin `https://tsintsuni.github.io/Mimi-Nano/`
   Fast-forward/rewind flush the queue immediately. On devices with smaller
   outputLatency the delay shrinks automatically.
 - **Phone measurements (`phone_controls.mjs`, 24 samples over 3 s of
-  Gambatte):** `avgAheadMs=52.6`, `maxAheadMs=96`,
-  `avgOutputLatencyMs=192`, `avgPipelineMs=244.6`,
-  `avgVideoDelayMs=224.6`, residual `pipeline - videoDelay = 20 ms`
-  (≈ one display frame), audio drops `0`, underruns after warm-up `+0`
-  (2 during initial buffering). The transport test also held fast-forward,
-  rewind and rotation on the same session.
+  Gambatte):** `avgAheadMs=62.5`, `maxAheadMs=105`,
+  `avgOutputLatencyMs=191.7`, `avgPipelineMs=254.2`,
+  `avgVideoDelayMs=234.2`, residual `pipeline - videoDelay = 20 ms`
+  (≈ one display frame), audio drops `0`, underruns after warm-up `+1`
+  (2 -> 3; 2 during initial buffering; other runs measured 53-78 ms average
+  lead / 245-270 ms pipeline with +0 underruns after warm-up). The transport
+  test also held fast-forward, rewind and rotation on the same session.
 - **Desktop headless (`transport_flow.mjs`):** outputLatency 42 ms,
   average lead 43-59 ms (old policy 70-160 ms), pipeline 85-101 ms, video
   delay ≈ pipeline-20 ms (65-81 ms), drops 0, underruns 0-1.
@@ -477,8 +481,33 @@ App code commit `d84af60` (Pages origin `https://tsintsuni.github.io/Mimi-Nano/`
   frames mid-hold, entries 20 -> 14 trimmed, 394 -> 437 resumed frames).
   Short quick taps (<180 ms) do nothing. Opening pause/background/focus loss
   cancels held transport.
-- Player transport test `transport_flow.mjs` 24/24 (desktop) and
-  `phone_controls.mjs` 38/38 (portrait + landscape + Android back).
+- **Portrait + landscape non-overlap fix (follow-up request):** initial phone
+  screenshots showed the transport row drawn over the bottom of the Game Boy
+  picture even though layout rects were below it. Cause: during idle
+  gameplay the UI SubViewport is `UPDATE_DISABLED`; `TouchGamepad._rebuild_layout()`
+  only called `queue_redraw()`, so the cached UI texture kept the buttons
+  drawn with the early 4:3 fallback video band (308 px) after the real
+  10:9/3:2 frame arrived (`video_rect` 370 px). `TouchGamepad._mark_dirty()`
+  now requests an App UI redraw (`_request_ui_redraw`) on every layout/state
+  or locale change, so drawn positions match input hit rects (debug exposes
+  `touchpad_dirty_requests`; `transport_flow` asserts >0, and asserts every
+  portrait control is below the video band).
+  Landscape was redesigned the same way: `PlayerLayout.landscape_regions()`
+  reserves a 54-56 px top strip (L/R shoulders, SEL/START, centered
+  Rebobinar/Menú/Avance rápido dock) and 148-198 px left/right side panels
+  (D-pad left, face cluster right); the game video fits only the centre rect
+  between them (`video_rect` no longer fills full height: on the phone
+  817x327 landscape it is 303.3x273 at x=256.8,y=54; desktop 914x411 4:3
+  video fits the centre region). `TouchLayout` landscape tests now assert
+  every button stays outside the video rect for all sizes/insets/scales, and
+  phone/desktop UI tests assert no control overlaps the video in either
+  orientation. Portrait transport dock: 123x52 buttons, 37 px gap to
+  gameplay controls (phone controls start below y=378 video bottom);
+  landscape: 100x48 transport buttons, 130-153 px gap to gameplay clusters,
+  all controls inside the window.
+- Player transport test `transport_flow.mjs` 27/27 (desktop) and
+  `phone_controls.mjs` 41/41 (portrait + landscape non-overlap + Android
+  back).
 
 ### GitHub Pages, public repo, licenses and corresponding source
 
@@ -519,3 +548,46 @@ App code commit `d84af60` (Pages origin `https://tsintsuni.github.io/Mimi-Nano/`
   retries vanished rows, and falls back to DocumentsUI search (literal
   substring query from the longest filename phrase) when scrolling flakes;
   `MIMI_IMPORT_SINGLE=0/1` can force batch/single modes.
+
+### Real 103-title boot matrix and final phone suites
+
+- **All 103 real titles booted (`phone_roms.mjs`, Pages origin,
+  `https://tsintsuni.github.io/Mimi-Nano`):** every single-ROM zip from
+  `D:\ROM` was imported through DocumentsUI (NES 10, SNES 22, Game Boy 32 =
+  21 GB + 11 GBC, GBA 39; 0 import errors) and launched through the
+  Android-style Home (tap the system chip, tap a game tile), waited for
+  `startup_state=1` + frames + audio, paused with the touch Menú button and
+  exited via pause menu. **103/103 unique titles, 0 failures, 0 retries**
+  (`PASS phone_roms: 8/8`, `build/screenshots/phone/roms_report.json`).
+- **Installed WebAPK (`phone_installed.mjs` 50/50 on the Pages origin):**
+  standalone window 411x817 portrait, `es_MX`, bottom nav, 103-title library,
+  transport dock, audio pipeline 297 ms vs video delay 277 ms, rotation,
+  pause/exit, then airplane mode + cold start from the home-screen icon with
+  all 103 titles and an offline GBA (mGBA) launch; offline service worker
+  cache 35 entries.
+- **Full phone matrix (`phone_matrix.mjs` 149/149, default 30 s perf):**
+  includes Synthetic GB/NES/SNES/GBA import via DocumentsUI, portrait and
+  landscape controls/layout, audio/video pipeline, touch input reaching cores,
+  pause/resume/wake lock, fast forward, background HOME auto-pause and resume,
+  Settings (language switch, back), airplane-mode service-worker reload and
+  offline play. Present/fps (worker/presented): Gambatte 59.7/55.9, mGBA
+  59.7/57.1, Nestopia 60.1/55.2, Snes9x 60.1/55.5; 0 audio drops.
+- **Responsive (`phone_responsive.mjs` 35/35):** portrait/landscape layouts,
+  system cards (2x2 chips, 48 px high), home grid, keyboard, pause grid,
+  rotation mid-game; landscape video in control-free centre region; no touch
+  control overlaps the game video in either orientation.
+- **Audio/video sync + transport (`phone_controls.mjs` 41/41):** recorded
+  below; portrait audio pipeline 254 ms vs video delay 234 ms, residual 20 ms.
+
+### Final desktop verification (current build)
+
+`powershell -ExecutionPolicy Bypass -File scripts\test_all.ps1` -> **ALL
+SUITES PASSED**: `godot --import`; headless `run_tests` 304/304; Node core
+smoke 4/4 (Gambatte, mGBA, Nestopia, Snes9x); `pwa_smoke` 32/32;
+`slice_gb` 26/26; `library_flow` 46/46; `touch_flow` 26/26;
+`android_polish` 35/35; `error_flows` 16/16; `stress` 10/10;
+`media_settings` 11/11; `responsive_flow` 80/80; `touch_home` 33/33;
+`transport_flow` 27/27; `core_matrix` 76/76. Phone: `phone_controls` 41/41,
+`phone_responsive` 35/35, `phone_matrix` 149/149 (30 s perf per core),
+`phone_shader` 12/12 landscape and 12/12 portrait, `phone_installed` 50/50,
+`phone_roms` 103/103 unique titles (8/8 checks).

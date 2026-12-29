@@ -907,6 +907,7 @@
 	function flushFrameQueue(s) {
 		if (!s) return;
 		for (var i = 0; i < s.frameQueue.length; i++) s.frameQueue[i].dueAt = 0;
+		s.nextFrameDueAt = 0;
 		promotePendingFrame(s, performance.now());
 	}
 
@@ -1196,6 +1197,7 @@
 			audioTrimmedFrames: 0,
 			audioSyncDelayMs: 0,
 			frameQueue: [],
+			nextFrameDueAt: 0,
 			rewindHeld: false,
 			audioMode: audioOutputSupported() ? "web_audio" : "godot",
 			hiddenPause: false,
@@ -1412,7 +1414,22 @@
 						s.frameSlot = pending;
 						pending.dueAt = 0;
 						s.frameQueue.length = 0;
+						s.nextFrameDueAt = 0;
 					} else {
+						// Space due times on the core's frame grid instead of
+						// inheriting worker timer jitter/bursts; otherwise grouped
+						// frames would be dropped as "latest wins" and the
+						// presented rate would fall to ~30 fps on the phone.
+						var interval = 1000 / (s.fps > 1 ? s.fps : 60);
+						var anchor = fnow + delayMs;
+						if (s.frameQueue.length === 0 || !(s.nextFrameDueAt > 0)) {
+							s.nextFrameDueAt = anchor;
+						} else {
+							s.nextFrameDueAt += interval;
+							if (s.nextFrameDueAt < fnow + 1) s.nextFrameDueAt = anchor;
+							else if (s.nextFrameDueAt > anchor + interval * 4) s.nextFrameDueAt = anchor;
+						}
+						pending.dueAt = s.nextFrameDueAt;
 						s.frameQueue.push(pending);
 						// Bound the queue: ~32 frames is well above the deepest
 						// supported sync delay at 60 fps.
@@ -1517,6 +1534,7 @@
 			s.running = false;
 			s.audioChunks = [];
 			s.frameQueue = [];
+			s.nextFrameDueAt = 0;
 			s.audioSyncDelayMs = 0;
 			s.stateResults.clear();
 			s.thumbResults.clear();

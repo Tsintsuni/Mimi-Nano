@@ -35,12 +35,16 @@ Zipped (`.zip`) single-ROM imports work too. All ROM data stays on the device
   and installed as a standalone WebAPK on Android (orientation `any`,
   orange theme/status bar).
 - Per-system on-screen gamepad (multi-touch, D-pad sliding, haptics,
-  opacity/scale/safe-area aware, auto/on/off) with a separated top transport
-  dock: hold **Rebobinar** to scrub backwards continuously through captured
+  opacity/scale/safe-area aware, auto/on/off) that never covers the game
+  picture: portrait shows the video at the top with all controls in a deck
+  below it; landscape reserves a top transport strip (shoulders, Select/Start,
+  centered Rebobinar/Menú/Avance rápido) and left/right panels for the D-pad
+  and face buttons, with the video aspect-fit in the control-free centre.
+  Hold **Rebobinar** to scrub backwards continuously through captured
   keyframes (release resumes from that point), tap **Menú** for pause, hold
-  **Avance rápido** for 4x speed (audio muted). Buttons sit >=36 px away from
-  D-pad/face controls; short accidental taps are ignored. Keyboard and gamepad
-  support with per-core remapping.
+  **Avance rápido** for 4x speed (audio muted). Transport controls stay
+  >=36 px away from D-pad/face; short accidental taps are ignored. Keyboard
+  and gamepad support with per-core remapping.
 - Audio/video sync: PCM chunks are scheduled with a small adaptive lookahead
   (`interactive` AudioContext) and, when the device reports a deep output
   latency (moto g34: ~192 ms), the matching game frames are held so picture

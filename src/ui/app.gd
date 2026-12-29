@@ -216,7 +216,11 @@ func _process(delta: float) -> void:
 	if _ui_subviewport == null:
 		return
 	var now_ms := Time.get_ticks_msec()
-	if _last_frame_ms > 0 and now_ms - _last_frame_ms >= 1500:
+	# Chrome Android needs ~1 s to finish the HOME transition even with a
+	# debugger attached, so the suspended render loop gap can be just over a
+	# second; treat >= 0.9 s as a background return (normal UI frames are
+	# < 20 ms, rotations < 300 ms).
+	if _last_frame_ms > 0 and now_ms - _last_frame_ms >= 900:
 		_on_frame_gap()
 	_last_frame_ms = now_ms
 	_service_accum += delta

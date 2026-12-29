@@ -131,104 +131,130 @@ static func build(system: String, opacity: int = 65, scale_percent: int = 100, o
 
 static func _build_landscape(buttons: Array, sys: String, scale: float, size: Vector2, insets: Dictionary) -> void:
 	var has_shoulders := sys == "SNES" or sys == "Game Boy Advance"
-	var left_x := float(insets["left"]) + LANDSCAPE_MARGIN_X
-	var right_x := size.x - float(insets["right"]) - LANDSCAPE_MARGIN_X
-	var top_y := float(insets["top"]) + LANDSCAPE_MARGIN_TOP
-	var bottom_y := size.y - float(insets["bottom"]) - LANDSCAPE_MARGIN_BOTTOM
-	var pill_h := clampf(roundf(PILL_HEIGHT_LANDSCAPE * minf(scale, 1.15)), 48.0, 60.0)
-	var select_w := maxf(64.0, SELECT_WIDTH)
-	var start_w := maxf(56.0, START_WIDTH)
-	var pill_gap := 8.0
-	var pills_total := select_w + pill_gap + start_w
-	var pills_x := (size.x - pills_total) * 0.5
-	var pills_y := bottom_y - pill_h
-	var pills_end := pills_x + pills_total
+	var regions := PlayerLayout.landscape_regions(size, insets)
+	var safe: Rect2 = regions["safe"]
+	var margin := 10.0 if (size.x < 700.0 or size.y < 300.0) else 12.0
+	var left_x := safe.position.x + margin
+	var right_x := safe.end.x - margin
+	var top_h: float = regions["top_h"]
+	var btn_h := clampf(top_h - 6.0, 48.0, 52.0)
+	var top_y := safe.position.y + (top_h - btn_h) * 0.5
 
-	# Shoulders sit in the top corners on SNES / GBA.
-	var shoulder_w := clampf(roundf(116.0 * scale), 96.0, 168.0)
-	var shoulder_h := SHOULDER_HEIGHT
+	# ---- top strip: shoulders/meta at the sides, transport dock centered ---
+	var t_w := clampf(roundf(92.0 * scale), 48.0, 108.0)
+	var sh_w := clampf(roundf(92.0 * scale), 56.0, 128.0)
+	var sel_w := clampf(roundf(64.0 * scale), 48.0, 80.0)
+	var start_w := clampf(roundf(60.0 * scale), 48.0, 76.0)
+	var g_side := 8.0
+	var g_meta := 10.0
+	var g_dock := 8.0
+	var fixed_gaps := g_meta * 2.0 + g_dock * 2.0 + (g_side * 2.0 if has_shoulders else 0.0)
+	var available := maxf(200.0, right_x - left_x - fixed_gaps)
+	var total := t_w * 3.0 + sel_w + start_w + (sh_w * 2.0 if has_shoulders else 0.0)
+	if total > available:
+		var factor := clampf(available / total, 0.0, 1.0)
+		t_w = maxf(MIN_BUTTON, floorf(t_w * factor))
+		sh_w = maxf(MIN_BUTTON, floorf(sh_w * factor))
+		sel_w = maxf(MIN_BUTTON, floorf(sel_w * factor))
+		start_w = maxf(MIN_BUTTON, floorf(start_w * factor))
+		total = t_w * 3.0 + sel_w + start_w + (sh_w * 2.0 if has_shoulders else 0.0)
+		var guard := 0
+		while total > available and guard < 200:
+			guard += 1
+			var changed := false
+			if has_shoulders and sh_w > MIN_BUTTON and total > available:
+				sh_w -= 1.0
+				total -= 2.0
+				changed = true
+			if t_w > MIN_BUTTON and total > available:
+				t_w -= 1.0
+				total -= 1.0
+				changed = true
+			if t_w > MIN_BUTTON and total > available:
+				t_w -= 1.0
+				total -= 1.0
+				changed = true
+			if t_w > MIN_BUTTON and total > available:
+				t_w -= 1.0
+				total -= 1.0
+				changed = true
+			if sel_w > MIN_BUTTON and total > available:
+				sel_w -= 1.0
+				total -= 1.0
+				changed = true
+			if start_w > MIN_BUTTON and total > available:
+				start_w -= 1.0
+				total -= 1.0
+				changed = true
+			if not changed:
+				break
+	var cursor := left_x
 	if has_shoulders:
-		buttons.append(_button("l", "shoulder", RETRO_L, "L", Rect2(left_x, top_y, shoulder_w, shoulder_h)))
-		buttons.append(_button("r", "shoulder", RETRO_R, "R", Rect2(right_x - shoulder_w, top_y, shoulder_w, shoulder_h)))
-
-	# Transport dock: [REWIND] [MENU] [FAST FORWARD] centered at the top,
-	# deliberately far from the D-pad/face clusters so it is hard to hit by
-	# accident. On very narrow safe areas it moves below the shoulders.
-	var t_gap := 6.0
-	var t_h := clampf(roundf(48.0 * minf(scale, 1.15)), 48.0, 56.0)
-	var t_w := clampf(roundf(100.0 * minf(scale, 1.15)), 48.0, 112.0)
-	var full_avail := right_x - left_x
-	var max_w_full := floorf((full_avail - t_gap * 2.0) / 3.0)
-	t_w = minf(t_w, maxf(MIN_BUTTON, max_w_full))
-	var t_top := top_y
+		buttons.append(_button("l", "shoulder", RETRO_L, "L", Rect2(cursor, top_y, sh_w, btn_h)))
+		cursor += sh_w + g_side
+	buttons.append(_button("select", "meta", RETRO_SELECT, "SEL", Rect2(cursor, top_y, sel_w, btn_h)))
+	cursor += sel_w
+	var rcursor := right_x
 	if has_shoulders:
-		var between := (right_x - shoulder_w) - (left_x + shoulder_w) - 16.0
-		var between_w := floorf((between - t_gap * 2.0) / 3.0)
-		if between_w < t_w + 2.0:
-			# Not enough room between the shoulder bars at this width/scale:
-			# use a second row instead of crowding or overlapping them.
-			t_w = minf(t_w, maxf(MIN_BUTTON, max_w_full))
-			t_top = top_y + shoulder_h + 8.0
-	var t_total := t_w * 3.0 + t_gap * 2.0
-	var t_x := (left_x + right_x) * 0.5 - t_total * 0.5
-	buttons.append(_button("rewind", "transport", -1, "REWIND", Rect2(t_x, t_top, t_w, t_h)))
-	buttons.append(_button("pause", "transport", -1, "MENU", Rect2(t_x + t_w + t_gap, t_top, t_w, t_h)))
-	buttons.append(_button("fast_forward", "transport", -1, "FF", Rect2(t_x + (t_w + t_gap) * 2.0, t_top, t_w, t_h)))
+		buttons.append(_button("r", "shoulder", RETRO_R, "R", Rect2(rcursor - sh_w, top_y, sh_w, btn_h)))
+		rcursor -= sh_w + g_side
+	buttons.append(_button("start", "meta", RETRO_START, "START", Rect2(rcursor - start_w, top_y, start_w, btn_h)))
+	rcursor -= start_w
+	var dock_total := t_w * 3.0 + g_dock * 2.0
+	var min_dock_x := cursor + g_meta
+	var max_dock_x := maxf(min_dock_x, rcursor - g_meta - dock_total)
+	var dock_x := clampf((left_x + right_x) * 0.5 - dock_total * 0.5, min_dock_x, max_dock_x)
+	buttons.append(_button("rewind", "transport", -1, "REWIND", Rect2(dock_x, top_y, t_w, btn_h)))
+	buttons.append(_button("pause", "transport", -1, "MENU", Rect2(dock_x + t_w + g_dock, top_y, t_w, btn_h)))
+	buttons.append(_button("fast_forward", "transport", -1, "FF", Rect2(dock_x + (t_w + g_dock) * 2.0, top_y, t_w, btn_h)))
 	_set_label_key(buttons, "rewind", "touch.rewind")
 	_set_label_key(buttons, "pause", "touch.menu")
 	_set_label_key(buttons, "fast_forward", "touch.fast_forward")
+	_set_label_key(buttons, "select", "touch.select")
+	_set_label_key(buttons, "start", "touch.start")
 
-	var top_limit := t_top + t_h + 8.0
-	if has_shoulders:
-		top_limit = maxf(top_limit, top_y + shoulder_h + 8.0)
-
-	# D-pad cell: base 64 scaled, clamped by vertical room below shoulders and
-	# by horizontal room left of the centered pills.
-	var max_cell_h := (bottom_y - top_limit) / 3.0
-	var max_cell_w_left := (pills_x - 8.0 - left_x) / 3.0
-	var max_cell_w_face := (right_x - (pills_end + 8.0)) / 3.0
-	var cell_limit := minf(max_cell_h, max_cell_w_left)
-	if sys == "SNES":
-		cell_limit = minf(cell_limit, max_cell_w_face)
-	var cell := clampf(roundf(LANDSCAPE_CELL * scale), MIN_BUTTON, 80.0)
-	cell = minf(cell, maxf(MIN_BUTTON, floorf(cell_limit)))
+	# ---- side panels: D-pad left, face cluster right (never over video) ----
+	var left_panel: Rect2 = regions["left"]
+	var right_panel: Rect2 = regions["right"]
+	var pad_margin_x := 4.0 if left_panel.size.x < 170.0 else 10.0
+	var pad_margin_y := 8.0
+	var max_cell_w := floorf((left_panel.size.x - pad_margin_x * 2.0) / 3.0)
+	var max_cell_h := floorf((left_panel.size.y - pad_margin_y * 2.0) / 3.0)
+	var cell := clampf(roundf(64.0 * scale), MIN_BUTTON, 84.0)
+	cell = floorf(minf(cell, minf(max_cell_w, max_cell_h)))
 	cell = maxf(cell, 1.0)
 	var dsize := cell * 3.0
-	var dx := left_x
-	var dy := maxf(top_limit, bottom_y - dsize)
-
+	var dx := left_panel.position.x + (left_panel.size.x - dsize) * 0.5
+	var dy := left_panel.position.y + (left_panel.size.y - dsize) * 0.5
 	buttons.append(_button("up", "dpad", RETRO_UP, "", Rect2(dx + cell, dy, cell, cell)))
 	buttons.append(_button("left", "dpad", RETRO_LEFT, "", Rect2(dx, dy + cell, cell, cell)))
 	buttons.append(_button("right", "dpad", RETRO_RIGHT, "", Rect2(dx + cell * 2.0, dy + cell, cell, cell)))
 	buttons.append(_button("down", "dpad", RETRO_DOWN, "", Rect2(dx + cell, dy + cell * 2.0, cell, cell)))
 
 	if sys == "SNES":
-		var fx := right_x - dsize
-		var fy := dy
+		var fx := right_panel.position.x + (right_panel.size.x - dsize) * 0.5
+		var fy := right_panel.position.y + (right_panel.size.y - dsize) * 0.5
 		buttons.append(_button("x", "face", RETRO_X, "X", Rect2(fx + cell, fy, cell, cell)))
 		buttons.append(_button("y", "face", RETRO_Y, "Y", Rect2(fx, fy + cell, cell, cell)))
 		buttons.append(_button("a", "face", RETRO_A, "A", Rect2(fx + cell * 2.0, fy + cell, cell, cell)))
 		buttons.append(_button("b", "face", RETRO_B, "B", Rect2(fx + cell, fy + cell * 2.0, cell, cell)))
 	else:
-		var face_limit := (right_x - (pills_end + 8.0) - 10.0) / 2.0
-		var fsize := clampf(roundf(LANDSCAPE_FACE * scale), 56.0, 104.0)
-		fsize = minf(fsize, maxf(PRIMARY_BUTTON, floorf(face_limit)))
-		fsize = maxf(fsize, 1.0)
+		var gap_ab := 10.0
+		var fsize := clampf(roundf(72.0 * scale), 48.0, 96.0)
+		var max_face_w := (right_panel.size.x - pad_margin_x * 2.0 - gap_ab) / 2.0
+		var max_face_h := (right_panel.size.y - pad_margin_y * 2.0) / 1.32
+		fsize = minf(fsize, minf(max_face_w, max_face_h))
+		fsize = maxf(fsize, MIN_BUTTON)
 		var raise := roundf(fsize * 0.32)
-		# If the raised A would rise above the shoulder row, lower the raise.
-		var max_raise := maxf(0.0, bottom_y - fsize - top_limit)
-		raise = minf(raise, max_raise)
-		var ax := right_x - fsize
-		var ay := bottom_y - fsize - raise
-		var bx := ax - fsize - 10.0
-		var by := bottom_y - fsize
-		buttons.append(_button("b", "face", RETRO_B, "B", Rect2(bx, by, fsize, fsize)))
-		buttons.append(_button("a", "face", RETRO_A, "A", Rect2(ax, ay, fsize, fsize)))
-
-	buttons.append(_button("select", "meta", RETRO_SELECT, "SEL", Rect2(pills_x, pills_y, select_w, pill_h)))
-	buttons.append(_button("start", "meta", RETRO_START, "START", Rect2(pills_x + select_w + pill_gap, pills_y, start_w, pill_h)))
-	_set_label_key(buttons, "select", "touch.select")
-	_set_label_key(buttons, "start", "touch.start")
+		var face_h := fsize + raise
+		var ax := right_panel.end.x - pad_margin_x - fsize
+		var bx := ax - fsize - gap_ab
+		if bx < right_panel.position.x + 4.0:
+			bx = right_panel.position.x + 4.0
+			ax = bx + fsize + gap_ab
+		var top_fy := right_panel.position.y + (right_panel.size.y - face_h) * 0.5
+		buttons.append(_button("b", "face", RETRO_B, "B", Rect2(bx, top_fy + raise, fsize, fsize)))
+		buttons.append(_button("a", "face", RETRO_A, "A", Rect2(ax, top_fy, fsize, fsize)))
 
 
 ## ---- portrait deck -----------------------------------------------------------

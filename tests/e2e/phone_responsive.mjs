@@ -70,7 +70,7 @@ async function main() {
 		setRotation(true);
 		await sleep(2200);
 		await freshLoadPhone(page, "http://localhost:8060/?mimi_test=1");
-		let snap = await waitPhone(page, (s) => s.screen === "home" && s.ui && s.ui.tab_rects && s.offline_ready === true, 90000, "home portrait");
+		let snap = await waitPhone(page, (s) => s.screen === "home" && s.ui && s.ui.tab_rects && s.offline_ready === true && Number(s.library_count) >= 4, 90000, "home portrait");
 		await sleep(600);
 		report.notes.push({ portrait: { viewport: snap.viewport, ui: snap.ui_size, insets: snap.ui_insets, dpr: snap.dpr, insets0: snap.ui_insets } });
 		checks.ok(snap.ui_orientation === "portrait" && snap.ui_size[0] <= 500, "portrait logical canvas matches the phone window (" + JSON.stringify(snap.ui_size) + ")");
@@ -138,17 +138,18 @@ async function main() {
 		// ---- rotate to landscape while the game is running -----------------
 		const framesBefore = Number((await evalSnap(page)).frames_presented);
 		setRotation(false);
-		snap = await waitPhone(page, (s) => s.ui_orientation === "landscape" && s.ui_size && s.ui_size[0] > s.ui_size[1] && s.video_rect && s.video_rect.h >= s.ui_size[1] - 2, 9000, "rotated to landscape");
+		snap = await waitPhone(page, (s) => s.ui_orientation === "landscape" && s.ui_size && s.ui_size[0] > s.ui_size[1] && s.video_rect && s.video_rect.w > 80 && s.video_rect.h > 80, 9000, "rotated to landscape");
 		checks.ok(snap.screen === "player" && snap.startup_state === 1 && snap.active_rom_id === romId, "rotating to landscape keeps the running session");
 		const W2 = snap.ui_size[0], H2 = snap.ui_size[1];
 		const lv = snap.video_rect;
-		checks.ok(Math.abs(lv.x - (W2 - lv.w) / 2) < 2 && lv.y <= 1, "landscape video is aspect-fit and centered in the window (" + JSON.stringify(lv) + ")");
+		checks.ok(Math.abs(lv.x - (W2 - lv.w) / 2) < 2 && lv.y >= 20 && lv.y + lv.h <= H2 + 1 && lv.h < H2, "landscape video is aspect-fit in the centre region between controls (" + JSON.stringify(lv) + ")");
 		await sleep(1000);
 		const afterRot = await evalSnap(page);
 		checks.ok(Number(afterRot.frames_presented) > framesBefore + 4, "frames keep presenting after rotation (" + framesBefore + " -> " + afterRot.frames_presented + ")");
 		const lpad = afterRot.ui.touchpad_buttons || [];
 		report.layout.landscape_player = { ui: afterRot.ui_size, video: afterRot.video_rect, buttons: lpad };
 		padLayout(checks, "landscape touch controls: >= 44px (48px on full landscape), no overlap, inside the window", lpad, { x: 0, y: 0, w: W2, h: H2 }, H2 >= 380 ? 48 : 44);
+		checks.ok(lpad.every((b) => !overlaps(b, lv)), "landscape touch controls never overlap the game video");
 		await sleep(300);
 		phoneScreenshot(path.join(shotDir, "responsive_landscape_player.png"));
 		// Landscape pause (2x4 grid).

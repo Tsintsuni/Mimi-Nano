@@ -142,3 +142,42 @@ roms_report.json`). In the installed standalone WebAPK (`phone_installed.mjs`
 after forcing airplane mode + force-stopping Chrome, a cold start from the
 home-screen icon listed all 103 titles and ran Advance Wars (GBA, mGBA)
 offline with audio, touch pause, landscape rotation and EXIT.
+
+## 6. Follow-up 35 - real 103-title boot matrix, touch transport and A/V sync (phone, GitHub Pages origin)
+
+All 103 single-ROM zips from `D:\ROM` were imported on the public GitHub Pages
+origin (`https://tsintsuni.github.io/Mimi-Nano`, separate from the localhost
+test origin) through DocumentsUI: NES 10, SNES 22, Game Boy 32 (21 GB + 11
+GBC), GBA 39; 0 import errors (`import_roms_report.json`). `phone_roms.mjs`
+then launched every title through the new Android-style portrait Home (tap
+SYSTEMS -> system chip -> one-tap game tile), waited for `startup_state=1`,
+frames and audio, paused with the touch Menú button and exited via the pause
+menu: **103/103 unique titles, 0 failures, 0 retries** (`roms_report.json`,
+`PASS phone_roms: 8/8`).
+
+| System | Core | Titles | Launched | Failures | Retries |
+| --- | --- | --- | --- | --- | --- |
+| NES | Nestopia | 10 | 10 | 0 | 0 |
+| SNES | Snes9x | 22 | 22 | 0 | 0 |
+| Game Boy / Game Boy Color | Gambatte | 32 (21 + 11) | 32 | 0 | 0 |
+| Game Boy Advance | mGBA | 39 | 39 | 0 | 0 |
+| **Total** | | **103** | **103** | **0** | **0** |
+
+Additional real-phone checks (`phone_controls.mjs` 41/41, `phone_matrix.mjs`
+149/149, `phone_responsive.mjs` 35/35, `phone_installed.mjs` 50/50):
+
+| Check | Result |
+| --- | --- |
+| Portrait A/V pipeline (Gambatte, 24 samples) | lead avg 62.5 ms (max 105), device outputLatency 191.7 ms, pipeline avg 254.2 ms, video delay avg 234.2 ms (residual 20 ms), 0 drops, underruns +1 after warm-up |
+| Hold Avance rápido | ~244-250 emulated fps while held, audio muted, release -> 1x |
+| Hold Rebobinar | keyframes restored ~70 ms apart after 180 ms guard; release trims timeline and resumes (595 -> 544 mid-hold; entries 20 -> 14; resumed 394 -> 437) |
+| Transport separation | portrait gap 37 px, landscape gap 130-153 px; all buttons >=48 px inside deck/window |
+| Non-overlap portrait | video 411x369.9 at y=8; all controls below deck top (transport y=393.9); redraw request count >0 |
+| Non-overlap landscape | video 303.3x273 at (256.8,54) on 817x327; controls in top strip + side panels, none intersect video |
+| Android back | tab -> Sistemas; sheet closes only; pause during game |
+| Per-core 30 s performance (landscape, `phone_matrix`) | Gambatte 59.7/55.9, mGBA 59.7/57.1, Nestopia 60.1/55.2, Snes9x 60.1/55.5 worker/presented fps; 0 audio drops |
+
+Audio device note: Chrome on the moto g34 reports 192 ms `outputLatency`
+(80 ms `baseLatency`) for active output; the frontend holds matching video
+frames so picture and sound arrive together. On lower-latency devices the
+video delay shrinks automatically.

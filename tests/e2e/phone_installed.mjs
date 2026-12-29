@@ -390,15 +390,16 @@ async function main() {
 
 	const framesBeforeRot = Number((await waitSnap(page, (x) => x.frames_presented > 0, 3000, "frames")).frames_presented);
 	setRotation(false);
-	const land = await waitSnap(page, (x) => x.ui_orientation === "landscape" && x.ui_size && x.ui_size[0] > x.ui_size[1] && x.video_rect && x.video_rect.h >= x.ui_size[1] - 2, 10000, "rotated landscape in installed PWA");
+	const land = await waitSnap(page, (x) => x.ui_orientation === "landscape" && x.ui_size && x.ui_size[0] > x.ui_size[1] && x.video_rect && x.video_rect.w > 80 && x.video_rect.h > 80, 10000, "rotated landscape in installed PWA");
 	checks.ok(land.screen === "player" && land.startup_state === 1 && land.active_rom_id === game.active_rom_id, "rotating to landscape keeps the running session");
 	await sleep(1000);
 	const landAfter = await waitSnap(page, (x) => x.frames_presented !== undefined, 2000, "frames after rotate");
 	checks.ok(Number(landAfter.frames_presented) > framesBeforeRot + 4, "frames continue after rotation (" + framesBeforeRot + " -> " + landAfter.frames_presented + ")");
 	const lv = landAfter.video_rect || {};
-	checks.ok(Math.abs(lv.x - (landAfter.ui_size[0] - lv.w) / 2) < 2 && lv.y <= 1, "landscape video is aspect-fit in the standalone window (" + JSON.stringify(lv) + ")");
+	checks.ok(Math.abs(lv.x - (landAfter.ui_size[0] - lv.w) / 2) < 2 && lv.y >= 20 && lv.y + lv.h <= landAfter.ui_size[1] + 1 && lv.h < landAfter.ui_size[1], "landscape video is aspect-fit in the centre region between controls (" + JSON.stringify(lv) + ")");
 	const lpad = landAfter.ui.touchpad_buttons || [];
 	checks.ok(lpad.length >= 8 && lpad.every((b) => b.w >= 44 && b.h >= 44 && b.x >= -1 && b.y >= -1 && b.x + b.w <= landAfter.ui_size[0] + 1 && b.y + b.h <= landAfter.ui_size[1] + 1), "landscape touch controls are >= 44px and inside the window (" + lpad.length + " controls)");
+	checks.ok(lpad.every((b) => !(b.x < lv.x + lv.w && lv.x < b.x + b.w && b.y < lv.y + lv.h && lv.y < b.y + b.h)), "landscape touch controls never overlap the game video (installed standalone)");
 	report.steps.push({ phase: "online-landscape-game", ui_size: landAfter.ui_size, video: lv, touch_buttons: lpad.length });
 	phoneScreenshot(path.join(shotDir, "installed_landscape_game.png"));
 	const psL = await pauseByTouch(page, await cdpFor(page));

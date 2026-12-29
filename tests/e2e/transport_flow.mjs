@@ -58,6 +58,14 @@ async function main() {
 		const minGap = Math.min(...[rw, ff, pause].map((t) => Math.min(...gameplay.map((g) => roughDist(t, g)))));
 		checks.ok(minGap >= 36, "transport dock is separated from D-pad/face clusters by >= 36px (" + minGap.toFixed(0) + "px)");
 		checks.ok([rw, ff, pause].every((t) => gameplay.every((g) => roughDist(t, g) > 0)), "transport buttons never overlap gameplay controls");
+		// Portrait: every transport button must be below the rendered video band,
+		// and its layout rebuild must have requested a UI repaint (idle gameplay
+		// SubViewport is UPDATE_DISABLED; without this the drawn pad can stay at
+		// the stale 4:3 fallback positions and overlap the picture).
+		const vband = snap.video_rect || {};
+		checks.ok([rw, ff, pause].every((t) => t.y >= (vband.y || 0) + (vband.h || 0)), "portrait transport dock is strictly below the game video band (" + JSON.stringify(vband) + ")");
+		checks.ok([...dpad, ...face, ...(snap.ui.touchpad_buttons || []).filter((b) => ["select", "start"].includes(b.id))].every((b) => b.y >= (vband.y || 0) + (vband.h || 0)), "no portrait touch control overlaps the game video band");
+		checks.ok(Number(snap.ui.touchpad_dirty_requests || 0) > 0, "touch layout rebuild requested a UI repaint (" + snap.ui.touchpad_dirty_requests + " requests)");
 		await page.screenshot({ path: path.join(SHOTS, "portrait_player_transport.png") });
 
 		// ---- Audio pipeline latency / underruns ------------------------------

@@ -1,4 +1,4 @@
-# PLAN.md - Ordered Build Plan for Mimi Nano
+﻿# PLAN.md - Ordered Build Plan for Mimi Nano
 
 This is the work checklist for `E:\Proyecto\mimi-nano`. Read `AGENTS.md`
 first; it contains the rules, contracts and tool paths. This file tells you
@@ -1663,8 +1663,8 @@ i18n + layout audit.
   note. Remove keys for dropped features (or keep only if still referenced;
   run the catalog test with an allowlist of zero unused keys). Both locales
   complete: no empty values, same placeholders, accents intact, glyphs covered
-  by Press Start 2P (it has Latin-1 + some; check `¿ ¡ ñ á é í ó ú ü` and
-  `…` etc. - use characters the font contains; Mimi's catalog test has the
+  by Press Start 2P (it has Latin-1 + some; check `Â¿ Â¡ Ã± Ã¡ Ã© Ã­ Ã³ Ãº Ã¼` and
+  `â€¦` etc. - use characters the font contains; Mimi's catalog test has the
   glyph rules, reuse them).
 - [x] **Port/adapt catalog tests**: complete keys, placeholder parity,
   sentence case/spacing rules from Mimi's tests if practical, TextFit checks
@@ -2059,3 +2059,6 @@ Also record phase exit-criteria verdicts with the evidence command.
 
 | 2026-12-28 | Follow-up: responsive UI, orange icon, installed WebAPK, real D:\ROM library | `scripts\export_web.ps1`; `scripts\test_all.ps1`; `run_tests.gd`; `phone_matrix.mjs`; `phone_responsive.mjs`; `phone_shader.mjs` (landscape + `MIMI_PHONE_ORIENTATION=portrait`); `phone_import_roms.mjs` (HTTPS origin); `phone_roms.mjs`; `phone_installed.mjs` | Responsive `Ui` autoload (CSS-px logical units, full-window portrait/landscape, safe areas, >=48px targets; no 480x270 letterbox; empty hint + compact header/keyboard fixes). Orange `icon.svg` rasterized by `make_icons.py`; manifest icons curated; notranslate meta. Desktop ALL SUITES PASSED (run_tests 302, pwa 31, slice 26, library 46, touch 26, android_polish 34, error 16, stress 10, media 11, responsive_flow 79, core_matrix 76). Phone: matrix 149/149 (59.7-60.1 worker / 55.0-55.9 presented fps, 0 drops), responsive 34/34, shader 12/12 + 12/12, import 103/103 on HTTPS origin (GB 32, NES 10, SNES 22, GBA 39), roms 103/103 unique booted (0 failures/retries), installed WebAPK `org.chromium.webapk.a53530f70f21586cc_v2` 44/44 (launcher icon, standalone 411x817/817x383, orange icon 131088 orange/0 blue px, 26-entry cache `1798496940|2521467`, airplane-mode cold start from icon with 103 titles and offline GBA play). `build/web` has 0 ROM/archive files; temporary HTTPS tunnel exposed only build/web. Final export index.pck 574,224 B, index.wasm 32,012,415 B |
 | 2026-12-28 | Follow-up 35: Android Home gestures, es_MX default, hold FF/rewind, A/V sync, GPL/Pages | `scripts\test_all.ps1`; `phone_controls.mjs`; `phone_import_roms.mjs`; `phone_installed.mjs`; `deploy_pages.ps1` | Home: bottom nav, 2x2 systems, scrollable grid with inertia, one-tap launch, horizontal tab swipe, long-press sheet, Android back layers; default `es_MX`; video delay follows measured audio pipeline (phone outputLatency 192 ms; lead avg ~55 ms; video delay ~225 ms; drops 0); transport dock holds rewind/FF; GPL-2.0 + notices + `/source/` archive; GitHub Pages public site + new WebAPK `org.chromium.webapk.a51174e7cb6ba3df4_v2`; see `docs/android-test.md` |
+
+| 2026-12-29 | Follow-up 35b: controller layout never overlaps game (portrait + landscape), background auto-pause timing, phone verification | `run_tests.gd`; `scripts\test_all.ps1`; `responsive_flow.mjs`; `transport_flow.mjs`; `phone_controls.mjs`; `phone_responsive.mjs`; `phone_matrix.mjs`; `phone_installed.mjs`; `phone_roms.mjs`; `deploy_pages.ps1` | Portrait: fixed stale UI SubViewport draw (`TouchGamepad._mark_dirty` requests App repaint; debug `touchpad_dirty_requests`) so transport row (123x52, y=394) and all controls render below video (y=8..378); `transport_flow` asserts no control overlaps `video_rect`. Landscape: `PlayerLayout.landscape_regions()` reserves a 54-56 px top strip (shoulders, SEL/START, centered Rebobinar/MenÃº/Avance rÃ¡pido) + 148-198 px side panels (D-pad/face); video fits only the centre rect (phone 817x327: 303.3x273 at 256.8,54; controls never overlap video; transport gap 130-153 px). Home portrait system chips strip 104 px (48 px chips). App frame-gap background threshold 900 ms. Phone: `phone_controls` 41/41 (audio lead avg 62.5 ms, outputLatency 191.7, pipeline 254.2, video delay 234.2, residual 20 ms, drops 0, underruns +1), `phone_responsive` 35/35, `phone_matrix` 149/149 (presented 55.2-57.1 fps), `phone_installed` 50/50, `phone_import_roms` 103/103 on Pages origin, `phone_roms` 103/103 unique (0 failures/retries), `pages_smoke` 11/11. Headless `run_tests` 304 checks; desktop `responsive_flow` 80/80, `transport_flow` 27/27, `touch_home` 33/33. See `docs/android-test.md`, `docs/core-matrix.md`. |
+

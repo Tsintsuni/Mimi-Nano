@@ -14,6 +14,15 @@ const GameGeometry = preload("res://src/ui/models/game_geometry.gd")
 const EDGE_GAP := 8.0
 const PORTRAIT_VIDEO_MAX_RATIO := 0.56
 const MIN_DECK_HEIGHT := 150.0
+# Landscape keeps controls in a reserved top transport strip and left/right
+# side panels; the game video fits inside the remaining centre rect so no
+# touch button ever covers the picture.
+const LANDSCAPE_TOP_MIN := 54.0
+const LANDSCAPE_TOP_MAX := 56.0
+const LANDSCAPE_TOP_RATIO := 0.135
+const LANDSCAPE_SIDE_MIN := 148.0
+const LANDSCAPE_SIDE_MAX := 198.0
+const LANDSCAPE_SIDE_RATIO := 0.21
 
 
 static func _insets_dict(insets: Dictionary) -> Dictionary:
@@ -55,12 +64,40 @@ static func video_rect(
 		if tex_size.x <= 0.0 or tex_size.y <= 0.0:
 			fit = Rect2(Vector2.ZERO, band.size)
 		return Rect2(band.position + fit.position, fit.size)
-	var fitted := GameGeometry.fit_rect(safe.size, tex_size, geometry, aspect_mode)
-	return Rect2(safe.position + fitted.position, fitted.size)
+	var regions := landscape_regions(size, insets)
+	var container: Rect2 = regions["center"]
+	var fitted := GameGeometry.fit_rect(container.size, tex_size, geometry, aspect_mode)
+	if tex_size.x <= 0.0 or tex_size.y <= 0.0:
+		return container
+	return Rect2(container.position + fitted.position, fitted.size)
+
+
+## Landscape chrome regions: a top band for transport/shoulders/meta buttons
+## and left/right side panels for the D-pad and face clusters. The centre
+## rect is reserved exclusively for the game video (and menu overlays).
+static func landscape_regions(size: Vector2, insets: Dictionary) -> Dictionary:
+	var safe := safe_area(size, insets)
+	var top_h := clampf(roundf(safe.size.y * LANDSCAPE_TOP_RATIO), LANDSCAPE_TOP_MIN, LANDSCAPE_TOP_MAX)
+	var side_w := clampf(roundf(safe.size.x * LANDSCAPE_SIDE_RATIO), LANDSCAPE_SIDE_MIN, LANDSCAPE_SIDE_MAX)
+	# Never let the side panels squeeze the video below a usable width.
+	var max_side := floorf((safe.size.x - 140.0) * 0.5)
+	if max_side > 0.0:
+		side_w = minf(side_w, maxf(120.0, max_side))
+	side_w = minf(side_w, safe.size.x * 0.34)
+	var panel_top := safe.position.y + top_h
+	var panel_h := maxf(1.0, safe.size.y - top_h)
+	var top := Rect2(safe.position.x, safe.position.y, safe.size.x, top_h)
+	var left := Rect2(safe.position.x, panel_top, side_w, panel_h)
+	var right := Rect2(safe.position.x + safe.size.x - side_w, panel_top, side_w, panel_h)
+	var center := Rect2(safe.position.x + side_w, panel_top, maxf(1.0, safe.size.x - side_w * 2.0), panel_h)
+	return {
+		"safe": safe, "top": top, "left": left, "right": right, "center": center,
+		"top_h": top_h, "side_w": side_w,
+	}
 
 
 ## Portrait region below the game video reserved for touch controls.
-## Returns an empty rect in landscape.
+## Returns an empty rect in landscape (landscape uses landscape_regions).
 static func deck_rect(size: Vector2, insets: Dictionary, video: Rect2) -> Rect2:
 	if size.y <= size.x:
 		return Rect2()

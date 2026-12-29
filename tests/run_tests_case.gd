@@ -457,10 +457,14 @@ func _test_ui_metrics() -> void:
 
 func _test_player_layout() -> void:
 	var geo := { "base_width": 256, "base_height": 224, "aspect_ratio": 4.0 / 3.0 }
-	# Landscape: video fits the safe area with core aspect, controls overlay.
+	# Landscape: video fits the reserved centre region (top transport strip +
+	# left/right control panels), keeping its aspect and never touching buttons.
 	var land: Rect2 = PlayerLayout.video_rect(Vector2(914, 411), {}, Vector2(256, 224), geo, "core")
+	var lreg: Dictionary = PlayerLayout.landscape_regions(Vector2(914, 411), {})
 	_check(is_equal_approx(land.size.x / land.size.y, 4.0 / 3.0), "landscape video keeps core aspect")
-	_check(is_equal_approx(land.size.y, 411.0) and is_equal_approx(land.position.x, (914.0 - land.size.x) * 0.5), "landscape video fills height and centers")
+	_check(land.size.y > 120.0 and land.size.y < 411.0 and is_equal_approx(land.position.x, (914.0 - land.size.x) * 0.5), "landscape video centers inside the control-free centre region")
+	_check((lreg["center"] as Rect2).grow(0.1).encloses(land), "landscape video stays inside the centre region between side panels and below the transport strip")
+	_check(not (lreg["left"] as Rect2).intersects(land) and not (lreg["right"] as Rect2).intersects(land) and not (lreg["top"] as Rect2).intersects(land), "landscape video does not intersect any control panel")
 	_check(PlayerLayout.deck_rect(Vector2(914, 411), {}, land).size == Vector2.ZERO, "no portrait deck in landscape")
 	# Insets shift the safe area.
 	var ins := { "left": 32.0, "top": 12.0, "right": 24.0, "bottom": 16.0 }
@@ -607,6 +611,10 @@ func _check_layout_rects_scaled(system: String, label: String, options: Dictiona
 	var buttons: Array = layout.get("buttons", [])
 	var ids: Array = []
 	var problem := ""
+	var opt_size: Vector2 = options.get("size", Vector2.ZERO)
+	var landscape_video := Rect2()
+	if opt_size.y <= opt_size.x and opt_size.x > 0.0:
+		landscape_video = PlayerLayout.video_rect(opt_size, options.get("insets", {}), Vector2.ZERO, {}, "core").grow(0.5)
 	for raw: Variant in buttons:
 		var b: Dictionary = raw
 		var id := str(b.get("id", ""))
@@ -616,6 +624,8 @@ func _check_layout_rects_scaled(system: String, label: String, options: Dictiona
 			problem = "%s too small %.1fx%.1f" % [id, rect.size.x, rect.size.y]
 		if not safe_rect.grow(0.01).encloses(rect):
 			problem = "%s outside safe area %s" % [id, str(rect)]
+		if landscape_video.size.x > 0.0 and rect.intersects(landscape_video):
+			problem = "%s overlaps landscape video %s" % [id, str(rect)]
 		if anchor_rect.size.x > 0.0 and not anchor_rect.grow(1.5).encloses(rect):
 			problem = "%s outside anchor/deck %s vs %s" % [id, str(rect), str(anchor_rect)]
 	for i in buttons.size():

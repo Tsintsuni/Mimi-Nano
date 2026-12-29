@@ -1391,6 +1391,7 @@ func get_debug_summary() -> Dictionary:
 		"touchpad_visible": _touch_gamepad != null and _touch_gamepad.visible,
 		"touchpad_system": str(pad_state.get("system", "")),
 		"touchpad_buttons": rects,
+		"touchpad_dirty_requests": int(pad_state.get("dirty_requests", 0)),
 		"touchpad_pressed": pressed_keys,
 		"touchpad_pause_down": bool(pad_state.get("pause_down", false)),
 		"touchpad_fingers": pad_state.get("finger_button", {}),

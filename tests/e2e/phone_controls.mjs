@@ -136,7 +136,14 @@ async function main() {
 		const moved = await waitPhone(page, (s) => s.ui && Number(s.ui.scroll_offset) > 80, 5000, "fling scroll");
 		checks.ok(moved.screen === "home" && Number(moved.ui.scroll_offset) > 80, "real phone fling scrolls the grid (" + moved.ui.scroll_offset.toFixed(0) + " px)");
 		await sleep(1000);
-		const settled = await evalSnap(page);
+		let settled = await evalSnap(page);
+		for (let s = 0; s < 8; s++) {
+			const off = Number(settled.ui.scroll_offset);
+			await sleep(350);
+			const next = await evalSnap(page);
+			if (Math.abs(Number(next.ui.scroll_offset) - off) < 0.5) { settled = next; break; }
+			settled = next;
+		}
 		checks.ok(Number(settled.ui.scroll_offset) >= Number(moved.ui.scroll_offset) - 2, "fling inertia carries the list and settles");
 		phoneScreenshot(path.join(shotDir, "controls_home_scrolled.png"));
 		const tiles = (settled.ui.game_rects || []).filter((r) => r.y >= body.y + 8 && r.y + r.h <= body.y + body.h - 8);
@@ -194,7 +201,8 @@ async function main() {
 		const gameplay = ["up", "down", "left", "right", "a", "b"].map((id) => byId(pad, id)).filter(Boolean);
 		const minGap = Math.min(...[rw, ff, pause].map((t) => Math.min(...gameplay.map((g) => dist(t, g)))));
 		checks.ok(minGap >= 36, "transport dock is far from gameplay buttons on the phone (" + minGap.toFixed(0) + " px gap)");
-		checks.ok(pad.every((b) => inside(b, { x: 0, y: snap.video_rect.y + snap.video_rect.h, w: W, h: H - (snap.video_rect.y + snap.video_rect.h) })), "transport dock stays inside the deck under the video");
+		checks.ok(pad.every((b) => inside(b, { x: 0, y: snap.video_rect.y + snap.video_rect.h, w: W, h: H - (snap.video_rect.y + snap.video_rect.h) })), "portrait touch controls stay inside the deck strictly below the game video");
+		checks.ok(pad.every((b) => !overlaps(b, snap.video_rect)), "no portrait touch control overlaps the game video");
 		report.transport.portrait = { rewind: rw, pause, fast_forward: ff, minGapPx: Math.round(minGap) };
 
 		// Hold fast forward.
@@ -243,6 +251,9 @@ async function main() {
 		const landGameplay = ["up", "down", "left", "right", "a", "b"].map((id) => byId(landPad, id)).filter(Boolean);
 		const landMinGap = Math.min(...[lrw, lff, lpause].map((t) => Math.min(...landGameplay.map((g) => dist(t, g)))));
 		checks.ok(landMinGap >= 30, "landscape transport dock stays separated from gameplay controls (" + landMinGap.toFixed(0) + " px gap)");
+		const lv = snap.video_rect || {};
+		checks.ok(lv.w > 80 && lv.h > 80 && lv.x > 0 && lv.x + lv.w < W2 && lv.y >= 20 && lv.y + lv.h <= H2 + 1, "landscape game video sits in the control-free centre region (" + JSON.stringify(lv) + ")");
+		checks.ok(landPad.every((b) => !overlaps(b, lv)), "landscape touch controls never overlap the game video");
 		report.transport.landscape = { size: snap.ui_size, rewind: lrw, pause: lpause, fast_forward: lff, minGapPx: Math.round(landMinGap) };
 		phoneScreenshot(path.join(shotDir, "controls_landscape_player.png"));
 		await tapRect(page, cdp, lpause, 70);
