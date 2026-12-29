@@ -1577,3 +1577,11 @@ video delay 234.2 ms, residual 20 ms), `phone_responsive` 35/35,
   fresh-profile new import with a renamed ROM file, invalid ZIP rejected),
   `responsive_flow` 80, `touch_home` 33, `transport_flow` 27,
   `core_matrix` 76.
+- **Phone / Pages:** `phone_responsive` 42/42 on the local build; phone Flash
+  protection bottom-sheet selection and real Strong dimming matched the App
+  exposure; an on-device export saved `MimiNano-Saves-20261229-1736.zip`
+  (1,265,841 B) to Android Downloads. Full phone DocumentsUI import was
+  interrupted when the test device was rebooted and locked (needs user
+  unlock); desktop `save_backup.mjs` covers the import flow end to end.
+  Pages deployed commit `61e3fdb` (`version.json` and `flash_metric.js`
+  verified live).

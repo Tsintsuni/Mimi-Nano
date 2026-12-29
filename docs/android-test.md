@@ -714,3 +714,7 @@ smoke 4/4 (Gambatte, mGBA, Nestopia, Snes9x); `pwa_smoke` 32/32;
   Chrome's download prompts and remained at its secure lock screen requiring
   user unlock; the import flow itself is covered end to end on desktop and in
   a fresh profile by `save_backup.mjs`.
+- **Pages deployment (commit `61e3fdb`):** `scripts\deploy_pages.ps1` exported
+  the build, verified 0 forbidden files, published `https://tsintsuni.github.io/Mimi-Nano/`
+  with `version.json` commit `61e3fdb6f8cb`, `/source/mimi-nano-source-61e3fdb6f8cb.tar.gz`
+  and `flash_metric.js` (HTTP 200).
