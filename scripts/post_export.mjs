@@ -142,7 +142,9 @@ manifest.display = "standalone";
 // The responsive UI works in both orientations; never lock the installed app
 // to landscape.
 manifest.orientation = "any";
-manifest.theme_color = "#ff8a2b";
+// Pure black system bars (status + navigation) around the dark-ink app; the
+// splash screen keeps the ink background below.
+manifest.theme_color = "#000000";
 manifest.background_color = "#12141c";
 manifest.description = "Mimi Nano - a lightweight web libretro frontend (NES, SNES, GB/GBC, GBA).";
 manifest.lang = "es-MX";

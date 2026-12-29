@@ -65,7 +65,7 @@ async function main() {
 			viewport: (document.querySelector('meta[name="viewport"]') || {}).content || "",
 			apple: (document.querySelector('meta[name="apple-mobile-web-app-capable"]') || {}).content || ""
 		}));
-		checks.equal(shell.theme, "#ff8a2b", "theme-color is accent orange");
+		checks.equal(shell.theme, "#000000", "theme-color is pure black for the system bars");
 		checks.ok(shell.bridge && shell.css, "head include loaded bridge and css");
 		checks.ok(/viewport-fit=cover/.test(shell.viewport), "viewport meta opts into safe-area insets (viewport-fit=cover)");
 		checks.equal(shell.apple, "yes", "apple-mobile-web-app-capable meta present");

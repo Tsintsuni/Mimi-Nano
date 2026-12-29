@@ -300,7 +300,8 @@ async function main() {
 	const manifest = JSON.parse(fs.readFileSync(path.join(projectRoot, "build", "web", "index.manifest.json"), "utf8"));
 	checks.ok(manifest.display === "standalone" && manifest.orientation === "any", "manifest: standalone display, orientation any (" + manifest.display + ", " + manifest.orientation + ")");	
 	checks.ok(manifest.lang === "es-MX" && manifest.start_url === "./index.html" && manifest.scope === "./", "manifest: Spanish default, relative start_url/scope for the /Mimi-Nano/ subpath");
-	checks.ok(manifest.theme_color.toLowerCase() === "#ff8a2b", "manifest theme color is Mimi orange (" + manifest.theme_color + ")");
+	checks.ok(manifest.theme_color.toLowerCase() === "#000000", "manifest theme color is pure black for the system bars (" + manifest.theme_color + ")");
+	checks.ok(manifest.background_color.toLowerCase() === "#12141c", "manifest background keeps dark ink splash (" + manifest.background_color + ")");
 	const iconSources = (manifest.icons || []).map((i) => i.src);
 	checks.ok(iconSources.includes("icons/icon_192.png") && iconSources.includes("icons/icon_512.png") && iconSources.includes("icons/icon_maskable_512.png"), "manifest uses the regenerated orange icon set (" + iconSources.join(", ") + ")");
 	const iconPng = decodePng(fs.readFileSync(path.join(projectRoot, "build", "web", "icons", "icon_512.png")));
