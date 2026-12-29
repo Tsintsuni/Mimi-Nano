@@ -15,6 +15,7 @@ const SfxFeedback = preload("res://src/ui/components/sfx_feedback.gd")
 const ShaderLibrary = preload("res://src/ui/models/shader_library.gd")
 const FlashGuard = preload("res://src/ui/models/flash_guard.gd")
 const TextFit = preload("res://src/ui/models/text_fit.gd")
+const TouchScroll = preload("res://src/ui/components/touch_scroll.gd")
 
 var _return_focus: Control
 var _game_key := ""
@@ -36,6 +37,7 @@ var _actions_grid: GridContainer
 var _reset_button: Button
 var _close_button: Button
 var _hints: Label
+var _touch_scroll: Control
 var _live_layout := false
 
 
@@ -140,6 +142,11 @@ func _build() -> void:
 		{ "text": "action.back", "action": "mimi_back", "keyboard": "ESC" },
 	])
 	_column.add_child(_hints)
+
+	_touch_scroll = TouchScroll.new()
+	_touch_scroll.name = "TouchScroll"
+	add_child(_touch_scroll)
+	_touch_scroll.call("setup", _scroll, null, Callable(self, "close"))
 
 
 func _make_button(node_name: String) -> Button:
@@ -321,7 +328,7 @@ func _rebuild_rows(focus_id: String) -> void:
 		child.queue_free()
 	_scroll.scroll_vertical = 0
 	var compact := Ui.is_short() and not Ui.is_portrait()
-	var row_h := 46.0 if compact else 52.0
+	var row_h := 52.0 if compact else 56.0
 	var scaler: Dictionary = _profile["scaler"]
 	var scaler_row := ChoiceRow.new()
 	scaler_row.custom_minimum_size = Vector2(0, row_h)
@@ -548,6 +555,32 @@ func get_focus_id_for_debug() -> String:
 
 ## Public read-only snapshot used by automated UI tests instead of reaching
 ## into private fields directly.
+func get_touch_debug() -> Dictionary:
+	var rows: Array = []
+	if _list != null:
+		for child: Node in _list.get_children():
+			var target: Control = child as Control
+			if child is VBoxContainer and child.get_child_count() > 0:
+				target = child.get_child(0) as Control
+			if target != null and target.is_visible_in_tree():
+				var r := target.get_global_rect()
+				rows.append({ "x": r.position.x, "y": r.position.y, "w": r.size.x, "h": r.size.y })
+	return {
+		"panel_rect": _rect_dict(_panel),
+		"scroll_rect": _rect_dict(_scroll),
+		"rows": rows,
+		"touch": _touch_scroll.call("get_ui_state") if _touch_scroll != null else {},
+		"scroll_vertical": _scroll.scroll_vertical if _scroll != null else 0,
+	}
+
+
+func _rect_dict(control: Control) -> Dictionary:
+	if control == null or not is_instance_valid(control) or not control.is_visible_in_tree():
+		return {}
+	var rect := control.get_global_rect()
+	return { "x": rect.position.x, "y": rect.position.y, "w": rect.size.x, "h": rect.size.y }
+
+
 func get_ui_state() -> Dictionary:
 	return {
 		"return_focus": _return_focus,
@@ -566,4 +599,5 @@ func get_ui_state() -> Dictionary:
 		"info_label": _info_label,
 		"reset_button": _reset_button,
 		"close_button": _close_button,
+		"touch_scroll": _touch_scroll,
 	}

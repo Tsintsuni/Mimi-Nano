@@ -143,8 +143,8 @@ static func _build_landscape(buttons: Array, sys: String, scale: float, size: Ve
 	# ---- top strip: shoulders/meta at the sides, transport dock centered ---
 	var t_w := clampf(roundf(92.0 * scale), 48.0, 108.0)
 	var sh_w := clampf(roundf(92.0 * scale), 56.0, 128.0)
-	var sel_w := clampf(roundf(64.0 * scale), 48.0, 80.0)
-	var start_w := clampf(roundf(60.0 * scale), 48.0, 76.0)
+	var sel_w := clampf(roundf(76.0 * scale), 62.0, 92.0)
+	var start_w := clampf(roundf(68.0 * scale), 56.0, 84.0)
 	var g_side := 8.0
 	var g_meta := 10.0
 	var g_dock := 8.0

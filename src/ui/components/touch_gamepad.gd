@@ -396,6 +396,10 @@ func _draw() -> void:
 			font_size = MimiThemeFactory.FONT_SIZE
 		if group == "meta":
 			font_size = MimiThemeFactory.SMALL_FONT_SIZE
+			# SELECT/START are full words in both locales; shrink slightly if a
+			# compact landscape window narrows the target below the label.
+			while font_size > 8 and font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > rect.size.x - 8.0:
+				font_size -= 1
 		if group == "transport":
 			# Long localized labels must fit inside the touch target: shrink
 			# the pixel font (down to 8) until it fits with 8 px padding.

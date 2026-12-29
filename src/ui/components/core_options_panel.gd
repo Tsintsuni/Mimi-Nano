@@ -12,8 +12,9 @@ const OptionRow = preload("res://src/ui/components/option_row.gd")
 const ActionHints = preload("res://src/ui/components/action_hints.gd")
 const SfxFeedback = preload("res://src/ui/components/sfx_feedback.gd")
 const TextFit = preload("res://src/ui/models/text_fit.gd")
+const TouchScroll = preload("res://src/ui/components/touch_scroll.gd")
 
-const ROW_HEIGHT := 52
+const ROW_HEIGHT := 56
 
 var _return_focus: Control
 var _live_host: WebHost
@@ -39,6 +40,9 @@ var _actions_grid: GridContainer
 var _reset_button: Button
 var _close_button: Button
 var _hints: Label
+var _touch_scroll: Control
+var _touch_info: Control
+var _touch_category: Control
 
 
 func _init() -> void:
@@ -157,6 +161,21 @@ func _build() -> void:
 	])
 	_column.add_child(_hints)
 
+	_touch_scroll = TouchScroll.new()
+	_touch_scroll.name = "TouchScrollOptions"
+	add_child(_touch_scroll)
+	_touch_scroll.call("setup", _scroll, null, Callable(self, "close"))
+
+	_touch_info = TouchScroll.new()
+	_touch_info.name = "TouchScrollInfo"
+	add_child(_touch_info)
+	_touch_info.call("setup", _info_scroll, null, Callable(self, "close"))
+
+	_touch_category = TouchScroll.new()
+	_touch_category.name = "TouchScrollCategory"
+	add_child(_touch_category)
+	_touch_category.call("setup", null, _category_row, Callable(self, "close"))
+
 
 ## Responsive panel: fills the safe area minus 8px; buttons stack in portrait
 ## and sit side by side in landscape; the description viewport scales with the
@@ -174,7 +193,7 @@ func _apply_layout() -> void:
 	_close_button.custom_minimum_size = Vector2(0, 44.0 if compact else 48.0)
 	_reset_button.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
 	_close_button.add_theme_font_size_override("font_size", MimiThemeFactory.FONT_SIZE)
-	_category_row.custom_minimum_size = Vector2(0, 44.0 if compact else 52.0)
+	_category_row.custom_minimum_size = Vector2(0, 48.0 if compact else 56.0)
 	# Single-line keyboard/controller hints do not fit narrow portrait widths;
 	# hide them there instead of inflating the panel's minimum width.
 	_hints.visible = not compact and not Ui.is_narrow()
@@ -431,4 +450,7 @@ func get_ui_state() -> Dictionary:
 		"reset_button": _reset_button,
 		"close_button": _close_button,
 		"hints": _hints,
+		"touch_scroll": _touch_scroll,
+		"touch_info": _touch_info,
+		"touch_category": _touch_category,
 	}

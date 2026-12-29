@@ -14,13 +14,15 @@ const ActionHints = preload("res://src/ui/components/action_hints.gd")
 const ChoiceRow = preload("res://src/ui/components/choice_row.gd")
 const ConfirmModal = preload("res://src/ui/components/confirm_modal.gd")
 const MimiModal = preload("res://src/ui/components/mimi_modal.gd")
+const OptionPickerSheet = preload("res://src/ui/components/option_picker_sheet.gd")
 const PixelBackdrop = preload("res://src/ui/components/pixel_backdrop.gd")
 const SfxFeedback = preload("res://src/ui/components/sfx_feedback.gd")
 const ShaderPanel = preload("res://src/ui/components/shader_panel.gd")
+const TouchScroll = preload("res://src/ui/components/touch_scroll.gd")
 const WebBridge = preload("res://src/web/web_bridge.gd")
 const TextFit = preload("res://src/ui/models/text_fit.gd")
 
-const ROW_HEIGHT := 52.0
+const ROW_HEIGHT := 56.0
 const TOUCH_OPACITY_STEPS := [30, 40, 50, 60, 65, 70, 80, 90, 100]
 const TOUCH_SCALE_STEPS := [80, 90, 100, 110, 120, 130]
 const HINT_ACTIONS := [
@@ -47,13 +49,20 @@ var _shader_panel: Control
 var _confirm: Control
 var _pending_confirm: Callable
 var _manage_overlay: Control
+var _manage_scroll: ScrollContainer
 var _manage_list: VBoxContainer
 var _manage_focus_nodes: Array[Button] = []
 var _manage_info: Label
 var _about_overlay: Control
+var _about_scroll: ScrollContainer
 var _about_text: Label
 var _about_close: Button
 var _manage_close: Button
+var _touch_main: Control
+var _touch_manage: Control
+var _touch_about: Control
+var _help_width := 320.0
+var _help_single_line := false
 
 # Value rows (ChoiceRow / Button) keyed by focus id.
 var _controls: Dictionary = {}
@@ -122,8 +131,8 @@ func _build() -> void:
 	_help_label = Label.new()
 	_help_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_help_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_help_label.clip_text = true
-	_help_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_help_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_help_label.clip_text = false
 	_help_label.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
 	_help_label.add_theme_color_override("font_color", MimiPalette.MIST)
 	_help_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -157,15 +166,40 @@ func _build() -> void:
 	_manage_list = VBoxContainer.new()
 	_manage_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_manage_list.add_theme_constant_override("separation", 2)
-	(_manage_overlay.get_node("Panel/Column/Scroll") as ScrollContainer).add_child(_manage_list)
+	_manage_scroll = _manage_overlay.get_node("Panel/Column/Scroll") as ScrollContainer
+	_manage_scroll.add_child(_manage_list)
 	_manage_info = _manage_overlay.get_node("Panel/Column/Info") as Label
 	_manage_close = _manage_overlay.get_node("Panel/Column/CloseButton") as Button
 	_manage_close.pressed.connect(func() -> void: _close_overlay(_manage_overlay))
 
 	_about_overlay = _build_overlay("AboutOverlay")
+	_about_scroll = _about_overlay.get_node("Panel/Column/Scroll") as ScrollContainer
 	_about_text = _about_overlay.get_node("Panel/Column/Scroll/Text") as Label
 	_about_close = _about_overlay.get_node("Panel/Column/CloseButton") as Button
 	_about_close.pressed.connect(func() -> void: _close_overlay(_about_overlay))
+
+	# Touch gesture layers: drag/fling anywhere over the rows (including
+	# starting on a row), tap/direct-toggle/bottom-sheet, horizontal value
+	# swipe and left-edge swipe back. Overlays block the layers underneath.
+	_touch_main = TouchScroll.new()
+	_touch_main.name = "TouchScrollMain"
+	add_child(_touch_main)
+	_touch_main.call("setup", _scroll, null, Callable(self, "request_back"))
+	_touch_main.blockers.append(_shader_panel)
+	_touch_main.blockers.append(_confirm)
+	_touch_main.blockers.append(_manage_overlay)
+	_touch_main.blockers.append(_about_overlay)
+
+	_touch_manage = TouchScroll.new()
+	_touch_manage.name = "TouchScrollManage"
+	_manage_overlay.add_child(_touch_manage)
+	_touch_manage.call("setup", _manage_scroll, null, Callable(self, "request_back"))
+	_touch_manage.blockers.append(_confirm)
+
+	_touch_about = TouchScroll.new()
+	_touch_about.name = "TouchScrollAbout"
+	_about_overlay.add_child(_touch_about)
+	_touch_about.call("setup", _about_scroll, null, Callable(self, "request_back"))
 
 
 func _build_overlay(node_name: String) -> Control:
@@ -241,7 +275,7 @@ func _apply_layout() -> void:
 	var back_h := 44.0 if compact else 48.0
 	_back_button.position = Vector2(content.position.x + 4.0, _hints.position.y - 6.0 - back_h)
 	_back_button.size = Vector2(content.size.x - 8.0, back_h)
-	var help_h := 14.0 if compact else 16.0
+	var help_h := 16.0 if compact else (32.0 if portrait else 28.0)
 	_help_label.position = Vector2(content.position.x + 4.0, _back_button.position.y - 6.0 - help_h)
 	_help_label.size = Vector2(content.size.x - 8.0, help_h)
 	var scroll_x := content.position.x + 4.0
@@ -250,14 +284,18 @@ func _apply_layout() -> void:
 	var scroll_h := maxf(80.0, _help_label.position.y - 6.0 - scroll_y)
 	_scroll.position = Vector2(scroll_x, scroll_y)
 	_scroll.size = Vector2(scroll_w, scroll_h)
+	_help_width = maxf(80.0, scroll_w - 2.0)
+	_help_single_line = compact
+	_refresh_help()
 	# Always one column: ChoiceRow consumes Left/Right to change its value, so
 	# a second column would be unreachable with a gamepad/keyboard.
 	_list.columns = 1
 	_list.size = Vector2(scroll_w, 0.0)
 	_list.custom_minimum_size = Vector2(scroll_w, 0.0)
+	var row_h := 52.0 if compact else ROW_HEIGHT
 	for id: String in _rows_by_id:
 		var node: Control = _rows_by_id[id]
-		node.custom_minimum_size = Vector2(0, ROW_HEIGHT)
+		node.custom_minimum_size = Vector2(0, row_h)
 	# Overlays fill the safe area.
 	for overlay: Control in [_manage_overlay, _about_overlay]:
 		if overlay == null:
@@ -420,12 +458,23 @@ var _last_help_key := ""
 func _refresh_help() -> void:
 	if _help_label == null:
 		return
+	var raw := ""
 	if not _status_key.is_empty() and Time.get_ticks_msec() < _status_until_ms:
-		_help_label.text = Locale.t(_status_key, _status_args)
+		raw = Locale.t(_status_key, _status_args)
 		_help_label.add_theme_color_override("font_color", MimiPalette.ACCENT)
+	else:
+		_help_label.add_theme_color_override("font_color", MimiPalette.MIST)
+		raw = "" if _last_help_key.is_empty() else Locale.t(_last_help_key)
+	_help_label.clip_text = _help_single_line
+	if _help_single_line or raw.is_empty():
+		_help_label.text = raw
 		return
-	_help_label.add_theme_color_override("font_color", MimiPalette.MIST)
-	_help_label.text = "" if _last_help_key.is_empty() else Locale.t(_last_help_key)
+	var wrapped := TextFit.wrap_text(raw, _help_width, MimiThemeFactory.SMALL_FONT_SIZE)
+	var lines := wrapped.split("\n")
+	if lines.size() > 2:
+		_help_label.text = lines[0] + "\n" + lines[1]
+	else:
+		_help_label.text = wrapped
 
 
 func _set_status(key: String, args: Array = [], duration_ms: int = 2600) -> void:
@@ -464,6 +513,9 @@ func get_settings_state() -> Dictionary:
 
 
 func request_back() -> bool:
+	if OptionPickerSheet.has_active():
+		OptionPickerSheet.close_active()
+		return true
 	if _confirm != null and _confirm.visible:
 		_confirm.cancel()
 		return true
@@ -800,11 +852,38 @@ func get_debug_summary() -> Dictionary:
 			row_rects.append({ "id": id, "x": rect.position.x, "y": rect.position.y, "w": rect.size.x, "h": rect.size.y })
 	var scroll_rect: Rect2 = _scroll.get_global_rect()
 	var back_rect: Rect2 = _back_button.get_global_rect()
+	var help_rect: Rect2 = _help_label.get_global_rect()
+	var picker_state: Dictionary = {}
+	if OptionPickerSheet.has_active():
+		picker_state = OptionPickerSheet.active_debug()
 	return {
 		"focus_id": focus_id,
 		"row_rects": row_rects,
 		"scroll_rect": { "x": scroll_rect.position.x, "y": scroll_rect.position.y, "w": scroll_rect.size.x, "h": scroll_rect.size.y },
 		"back_rect": { "x": back_rect.position.x, "y": back_rect.position.y, "w": back_rect.size.x, "h": back_rect.size.y },
+		"help_rect": { "x": help_rect.position.x, "y": help_rect.position.y, "w": help_rect.size.x, "h": help_rect.size.y },
+		"help_text": _help_label.text,
+		"help_single_line": _help_single_line,
+		"scroll_vertical": _scroll.scroll_vertical,
+		"scroll_max": int(_touch_main.call("_max_scroll")) if _touch_main != null else 0,
+		"touch_main": _touch_main.call("get_ui_state") if _touch_main != null else {},
+		"picker_open": OptionPickerSheet.has_active(),
+		"picker": picker_state if not picker_state.is_empty() else { "open": false },
+		"shader_panel": _shader_panel.call("get_touch_debug") if _shader_panel != null and _shader_panel.visible else {},
+		"values": {
+			"locale": Locale.current_locale,
+			"aspect_mode": Config.get_aspect_mode(),
+			"ui_sound": Config.get_ui_sound(),
+			"ui_effects": Config.get_ui_effects(),
+			"touch_controls": Config.get_touch_controls(),
+			"touch_opacity": Config.get_touch_opacity(),
+			"touch_scale": Config.get_touch_scale(),
+			"touch_haptics": Config.get_touch_haptics(),
+		},
+		"manage_scroll_rect": _rect_dict(_manage_scroll),
+		"about_scroll_rect": _rect_dict(_about_scroll),
+		"manage_scroll_vertical": _manage_scroll.scroll_vertical if _manage_scroll != null else 0,
+		"about_scroll_vertical": _about_scroll.scroll_vertical if _about_scroll != null else 0,
 		"manage_open": _manage_overlay != null and _manage_overlay.visible,
 		"about_open": _about_overlay != null and _about_overlay.visible,
 		"confirm_open": _confirm != null and _confirm.visible,
@@ -814,6 +893,13 @@ func get_debug_summary() -> Dictionary:
 		"install_visible": (_rows_by_id.get("install", null) as Button).visible if _rows_by_id.get("install", null) != null else false,
 		"update_visible": (_rows_by_id.get("update", null) as Button).visible if _rows_by_id.get("update", null) != null else false,
 	}
+
+
+func _rect_dict(control: Control) -> Dictionary:
+	if control == null or not is_instance_valid(control) or not control.is_visible_in_tree():
+		return {}
+	var rect := control.get_global_rect()
+	return { "x": rect.position.x, "y": rect.position.y, "w": rect.size.x, "h": rect.size.y }
 
 
 func get_ui_state() -> Dictionary:
@@ -831,5 +917,8 @@ func get_ui_state() -> Dictionary:
 		"confirm": _confirm,
 		"manage_overlay": _manage_overlay,
 		"about_overlay": _about_overlay,
+		"touch_main": _touch_main,
+		"touch_manage": _touch_manage,
+		"touch_about": _touch_about,
 		"status_key": _status_key,
 	}

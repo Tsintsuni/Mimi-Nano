@@ -201,6 +201,7 @@ async function main() {
 		const gameplay = ["up", "down", "left", "right", "a", "b"].map((id) => byId(pad, id)).filter(Boolean);
 		const minGap = Math.min(...[rw, ff, pause].map((t) => Math.min(...gameplay.map((g) => dist(t, g)))));
 		checks.ok(minGap >= 36, "transport dock is far from gameplay buttons on the phone (" + minGap.toFixed(0) + " px gap)");
+		checks.ok(byId(pad, "select") && byId(pad, "select").label === "SELECT" && byId(pad, "start") && byId(pad, "start").label === "START", "portrait touch deck labels Select/Start as SELECT and START in es_MX");
 		checks.ok(pad.every((b) => inside(b, { x: 0, y: snap.video_rect.y + snap.video_rect.h, w: W, h: H - (snap.video_rect.y + snap.video_rect.h) })), "portrait touch controls stay inside the deck strictly below the game video");
 		checks.ok(pad.every((b) => !overlaps(b, snap.video_rect)), "no portrait touch control overlaps the game video");
 		report.transport.portrait = { rewind: rw, pause, fast_forward: ff, minGapPx: Math.round(minGap) };
@@ -254,6 +255,7 @@ async function main() {
 		const lv = snap.video_rect || {};
 		checks.ok(lv.w > 80 && lv.h > 80 && lv.x > 0 && lv.x + lv.w < W2 && lv.y >= 20 && lv.y + lv.h <= H2 + 1, "landscape game video sits in the control-free centre region (" + JSON.stringify(lv) + ")");
 		checks.ok(landPad.every((b) => !overlaps(b, lv)), "landscape touch controls never overlap the game video");
+		checks.ok(byId(landPad, "select") && byId(landPad, "select").label === "SELECT" && byId(landPad, "start") && byId(landPad, "start").label === "START", "landscape touch deck labels Select/Start as SELECT and START in es_MX");
 		report.transport.landscape = { size: snap.ui_size, rewind: lrw, pause: lpause, fast_forward: lff, minGapPx: Math.round(landMinGap) };
 		phoneScreenshot(path.join(shotDir, "controls_landscape_player.png"));
 		await tapRect(page, cdp, lpause, 70);

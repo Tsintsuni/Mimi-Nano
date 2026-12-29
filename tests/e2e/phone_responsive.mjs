@@ -186,12 +186,68 @@ async function main() {
 		await waitPhone(page, (s) => s.screen === "settings" && s.ui && s.ui.focus_id === "language" && s.ui.row_rects, 8000, "portrait settings");
 		await sleep(500);
 		snap = await evalSnap(page);
-		checks.ok(snap.ui.row_rects.every((r) => r.h >= 48 && r.w >= 330 && r.x >= 0 && r.x + r.w <= snap.ui_size[0] + 1), "portrait Settings rows are full-width >= 48px targets");
+		checks.ok(snap.ui.row_rects.every((r) => r.h >= 54 && r.w >= 330 && r.x >= 0 && r.x + r.w <= snap.ui_size[0] + 1), "portrait Settings rows are full-width >= 54px targets");
 		checks.ok(snap.ui.back_rect && snap.ui.back_rect.h >= 48 && snap.ui.back_rect.w >= 330, "portrait Settings BACK is a full-width 48px row");
+		checks.ok(snap.ui.help_rect && snap.ui.help_rect.h >= 30, "portrait Settings help band fits readable wrapped text");
 		await sleep(200);
 		phoneScreenshot(path.join(shotDir, "responsive_portrait_settings.png"));
-		await page.keyboard.press("Escape");
-		await waitPhone(page, (s) => s.screen === "home", 6000, "home from portrait settings");
+		const swipeSettings = async (from, to, steps = 9) => {
+			const a = await uiPointPhone(page, from.x, from.y);
+			const b = await uiPointPhone(page, to.x, to.y);
+			await touch(cdp, "touchStart", [{ x: a.x, y: a.y, id: 1 }]);
+			for (let i = 1; i <= steps; i++) {
+				const t = i / steps;
+				await touch(cdp, "touchMove", [{ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, id: 1 }]);
+				await sleep(16);
+			}
+			await touch(cdp, "touchEnd", []);
+			await sleep(160);
+		};
+		// Tap a 3+ option row: single-choice bottom sheet replaces cycling.
+		const aspectRow = snap.ui.row_rects.find((r) => r.id === "aspect_mode");
+		const aspectBefore = snap.ui.values.aspect_mode;
+		const soundBefore = snap.ui.values.ui_sound;
+		await tapRect(page, cdp, aspectRow, 70);
+		let pickerSnap = await waitPhone(page, (s) => s.ui && s.ui.picker_open === true && s.ui.picker && s.ui.picker.count === 4, 5000, "phone Settings picker");
+		checks.ok(pickerSnap.ui.picker.option_rects.every((r) => r.h >= 52), "phone Settings bottom sheet options are >= 52px rows");
+		phoneScreenshot(path.join(shotDir, "responsive_portrait_settings_picker.png"));
+		const originalIndex = pickerSnap.ui.picker.selected;
+		const pickedIndex = (originalIndex + 1) % 4;
+		await tapRect(page, cdp, pickerSnap.ui.picker.option_rects[pickedIndex], 70);
+		await waitPhone(page, (s) => s.ui && s.ui.picker_open === false && s.ui.values && s.ui.values.aspect_mode !== aspectBefore, 5000, "phone aspect picked");
+		checks.ok(true, "one tap in the phone bottom sheet selects a different ASPECT MODE");
+		// Edge swipe closes a reopened picker without changing the value.
+		await sleep(200);
+		await tapRect(page, cdp, aspectRow, 70);
+		pickerSnap = await waitPhone(page, (s) => s.ui && s.ui.picker_open === true && s.ui.picker.selected === pickedIndex, 4000, "phone picker reopened");
+		const pl = pickerSnap.ui.picker.list_rect;
+		await swipeSettings({ x: pl.x + 10, y: pl.y + Math.min(80, pl.h * 0.4) }, { x: pl.x + 130, y: pl.y + Math.min(80, pl.h * 0.4) });
+		await waitPhone(page, (s) => s.ui && s.ui.picker_open === false && s.ui.values.aspect_mode !== aspectBefore, 4000, "phone picker edge closed");
+		checks.ok(true, "left-edge swipe closes the phone picker without changing the value");
+		// Restore the original aspect mode for later suites.
+		await sleep(200);
+		await tapRect(page, cdp, aspectRow, 70);
+		pickerSnap = await waitPhone(page, (s) => s.ui && s.ui.picker_open === true, 4000, "phone picker restore");
+		await tapRect(page, cdp, pickerSnap.ui.picker.option_rects[originalIndex], 70);
+		await waitPhone(page, (s) => s.ui && s.ui.picker_open === false && s.ui.values && s.ui.values.aspect_mode === aspectBefore, 5000, "phone aspect restored");
+		// Drag starting on a row scrolls with fling and never toggles the row.
+		await sleep(250);
+		snap = await evalSnap(page);
+		const sr = snap.ui.scroll_rect;
+		const startRow = snap.ui.row_rects.find((r) => r.id === "ui_sound") || snap.ui.row_rects[2];
+		const sy = Math.min(sr.y + sr.h - 20, Math.max(sr.y + 20, startRow.y + startRow.h / 2));
+		await swipeSettings({ x: sr.x + sr.w * 0.6, y: sy }, { x: sr.x + sr.w * 0.6, y: sr.y + 16 }, 12);
+		await sleep(600);
+		const scrolledSnap = await evalSnap(page);
+		checks.ok(scrolledSnap.ui.scroll_vertical > 80, "phone Settings drag starting on a row scrolls with fling (" + scrolledSnap.ui.scroll_vertical + "px)");
+		checks.ok(scrolledSnap.locale === "es_MX" && scrolledSnap.ui.values && scrolledSnap.ui.values.ui_sound === soundBefore, "phone drag starting on a row never activates or changes it");
+		phoneScreenshot(path.join(shotDir, "responsive_portrait_settings_scrolled.png"));
+		// Left-edge swipe backs out of Settings to Home.
+		await sleep(200);
+		const sr2 = (await evalSnap(page)).ui.scroll_rect;
+		await swipeSettings({ x: sr2.x + 10, y: sr2.y + sr2.h * 0.5 }, { x: sr2.x + 140, y: sr2.y + sr2.h * 0.5 });
+		await waitPhone(page, (s) => s.screen === "home", 6000, "home from portrait settings via edge swipe");
+		checks.ok(true, "left-edge swipe backs out of phone Settings to Home");
 		await sleep(500);
 
 		// ---- portrait keyboard ---------------------------------------------

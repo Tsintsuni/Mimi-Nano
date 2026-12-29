@@ -124,16 +124,20 @@ async function main() {
 		checks.ok(snap.ui.row_rects.every((r) => r.h >= 48 && r.w >= 350), "Settings rows are full-width >= 48px targets");
 		checks.ok(snap.ui.back_rect && snap.ui.back_rect.h >= 48 && snap.ui.back_rect.w >= 350, "Settings BACK is a full-width 48px row");
 		checks.ok(snap.ui.row_rects.every((r) => r.x >= 0 && r.x + r.w <= 411), "Settings rows fit the portrait width");
-		// Touch a ChoiceRow: TOUCH CONTROLS cycles auto -> on -> off -> auto.
+		// Touch a 3-option ChoiceRow: opens the bottom sheet; one tap selects.
 		const tcRow = snap.ui.row_rects.find((r) => r.id === "touch_controls");
 		checks.ok(!!tcRow, "TOUCH CONTROLS row rect present");
-		await tapRect(page, cdp, tcRow);
-		await waitForSnapshot(page, (s) => s.touch_controls === "on", 4000, "touch controls on");
-		await tapRect(page, cdp, tcRow);
-		await waitForSnapshot(page, (s) => s.touch_controls === "off", 4000, "touch controls off");
-		await tapRect(page, cdp, tcRow);
-		await waitForSnapshot(page, (s) => s.touch_controls === "auto", 4000, "touch controls auto");
-		checks.ok(true, "tapping a Settings ChoiceRow cycles its value with touch");
+		const pickTouch = async (optionIndex, expected) => {
+			await tapRect(page, cdp, tcRow);
+			const open = await waitForSnapshot(page, (s) => s.ui && s.ui.picker_open === true && s.ui.picker && s.ui.picker.count === 3, 4000, "touch controls picker");
+			await tapRect(page, cdp, open.ui.picker.option_rects[optionIndex]);
+			return await waitForSnapshot(page, (s) => s.touch_controls === expected && s.ui && s.ui.picker_open === false, 4000, "touch controls " + expected);
+		};
+		await pickTouch(1, "on");
+		await pickTouch(2, "off");
+		await pickTouch(0, "auto");
+		checks.ok(true, "tapping TOUCH CONTROLS opens the single-choice sheet and selects auto -> on -> off -> auto");
+		await sleep(300);
 		// Focus-follow: every row reachable with D-pad and scrolled into view.
 		await press(page, Array(16).fill("ArrowUp"), 50);
 		await waitForSnapshot(page, (s) => s.ui.focus_id === "language", 5000, "focus reset to language");

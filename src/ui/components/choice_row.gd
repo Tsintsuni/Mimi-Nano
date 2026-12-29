@@ -12,6 +12,8 @@ signal selection_changed(value: Variant)
 
 const NavRepeat = preload("res://src/ui/models/nav_repeat.gd")
 const TextFit = preload("res://src/ui/models/text_fit.gd")
+const OptionPickerSheet = preload("res://src/ui/components/option_picker_sheet.gd")
+const TouchGesture = preload("res://src/ui/models/touch_gesture.gd")
 
 var title_key := ""
 var title_override := ""
@@ -114,6 +116,47 @@ func _gui_input(event: InputEvent) -> void:
 
 func _on_pressed() -> void:
 	cycle(1)
+
+
+## Touch activation routed by TouchScroll (raw touch is captured before the
+## native Button press): two-option rows toggle directly, rows with three or
+## more options open the single-choice bottom sheet.
+func handle_touch_tap() -> void:
+	if disabled or _options.is_empty():
+		return
+	if TouchGesture.row_opens_picker(_options.size()):
+		_open_picker_sheet()
+		return
+	cycle(1)
+
+
+## Horizontal swipe on a value row steps to the next/previous value.
+func handle_touch_swipe(direction: int) -> void:
+	if disabled or _options.size() <= 1 or direction == 0:
+		return
+	cycle(1 if direction > 0 else -1)
+
+
+func _open_picker_sheet() -> void:
+	var row_title := title_override if not title_override.is_empty() else Locale.t(title_key)
+	var picker_options: Array = []
+	for raw: Variant in _options:
+		var option: Dictionary = raw
+		var text_key := str(option.get("text_key", ""))
+		var text := Locale.t(text_key) if not text_key.is_empty() else str(option.get("text", ""))
+		picker_options.append({ "text": text })
+	OptionPickerSheet.open_for_row(self, row_title, picker_options, _selected_index, Callable(self, "_on_picker_picked"))
+
+
+func _on_picker_picked(index: int) -> void:
+	if index < 0 or index >= _options.size():
+		return
+	if index == _selected_index:
+		return
+	_selected_index = index
+	_refresh_text()
+	Sfx.play("toggle")
+	selection_changed.emit(get_value())
 
 
 ## Recomputes the label layout for the current row width. Returns true when

@@ -18,6 +18,7 @@ const MimiModal = preload("res://src/ui/components/mimi_modal.gd")
 const ConfirmModal = preload("res://src/ui/components/confirm_modal.gd")
 const CoreOptionsPanel = preload("res://src/ui/components/core_options_panel.gd")
 const ShaderPanel = preload("res://src/ui/components/shader_panel.gd")
+const OptionPickerSheet = preload("res://src/ui/components/option_picker_sheet.gd")
 const ControllerBindings = preload("res://src/ui/models/controller_bindings.gd")
 const GameKey = preload("res://src/ui/models/game_key.gd")
 const CoreCatalog = preload("res://src/core/core_catalog.gd")
@@ -453,6 +454,9 @@ func _unhandled_input(event: InputEvent) -> void:
 ## Android/browser back gesture hook (called by App). Closes the top overlay,
 ## pauses gameplay, or returns false when the browser should handle back.
 func request_back() -> bool:
+	if OptionPickerSheet.has_active():
+		OptionPickerSheet.close_active()
+		return true
 	if _launch != null and _launch.is_active():
 		_launch.cancel()
 		return true
@@ -1299,7 +1303,9 @@ func get_debug_summary() -> Dictionary:
 	for raw: Variant in layout.get("buttons", []):
 		var b: Dictionary = raw
 		var r: Rect2 = b.get("rect", Rect2())
-		rects.append({ "id": str(b.get("id", "")), "x": r.position.x, "y": r.position.y, "w": r.size.x, "h": r.size.y })
+		var label_key := str(b.get("label_key", ""))
+		var button_label := Locale.t(label_key) if not label_key.is_empty() else str(b.get("label", ""))
+		rects.append({ "id": str(b.get("id", "")), "label": button_label, "x": r.position.x, "y": r.position.y, "w": r.size.x, "h": r.size.y })
 	var pressed_keys: Array = []
 	for retro: Variant in (pad_state.get("pressed", {}) as Dictionary).keys():
 		pressed_keys.append(int(retro))

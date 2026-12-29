@@ -80,6 +80,7 @@ if (-not $SkipE2E) {
 		"tests/e2e/error_flows.mjs",
 		"tests/e2e/stress.mjs",
 		"tests/e2e/media_settings.mjs",
+		"tests/e2e/settings_touch.mjs",
 		"tests/e2e/responsive_flow.mjs",
 		"tests/e2e/touch_home.mjs",
 		"tests/e2e/transport_flow.mjs"

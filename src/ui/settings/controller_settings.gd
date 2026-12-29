@@ -11,6 +11,8 @@ const ActionHints = preload("res://src/ui/components/action_hints.gd")
 const MimiModal = preload("res://src/ui/components/mimi_modal.gd")
 const PixelBackdrop = preload("res://src/ui/components/pixel_backdrop.gd")
 const SfxFeedback = preload("res://src/ui/components/sfx_feedback.gd")
+const TouchScroll = preload("res://src/ui/components/touch_scroll.gd")
+const EdgeSwipeBack = preload("res://src/ui/components/edge_swipe_back.gd")
 const ControllerBindings = preload("res://src/ui/models/controller_bindings.gd")
 const TextFit = preload("res://src/ui/models/text_fit.gd")
 
@@ -19,7 +21,7 @@ const CAPTURE_FRACTION := [0.8, 0.62, 300.0, 520.0]
 
 const CAPTURE_TIMEOUT_MS := 6000
 const CAPTURE_AXIS_THRESHOLD := 0.6
-const ROW_HEIGHT := 52
+const ROW_HEIGHT := 56
 
 var _profile_name := ControllerBindings.PROFILE_DEFAULT
 var _rows: Dictionary = {}
@@ -48,6 +50,9 @@ var _capture_unbind_button: Button
 var _capture_cancel_button: Button
 var _capture_action := ""
 var _capture_deadline_ms := 0
+var _touch_rows: Control
+var _touch_picker: Control
+var _edge_capture: Node
 
 var _status_key := ""
 var _status_args: Array = []
@@ -58,6 +63,7 @@ func _ready() -> void:
 	_build()
 	_build_picker_modal()
 	_build_capture_modal()
+	_setup_touch_scrollers()
 	_refresh_all_text()
 	_refresh_rows()
 	_refresh_profile_header()
@@ -69,6 +75,44 @@ func _ready() -> void:
 	var first: Button = _rows.get(ControllerBindings.ACTIONS[0])
 	if first != null:
 		first.grab_focus()
+
+
+func _setup_touch_scrollers() -> void:
+	_touch_rows = TouchScroll.new()
+	_touch_rows.name = "TouchScrollRows"
+	add_child(_touch_rows)
+	_touch_rows.call("setup", _rows_scroll, null, Callable(self, "_on_back_pressed"))
+	_touch_rows.blockers.append(_picker_modal)
+	_touch_rows.blockers.append(_capture_modal)
+
+	_touch_picker = TouchScroll.new()
+	_touch_picker.name = "TouchScrollPicker"
+	_picker_modal.add_child(_touch_picker)
+	_touch_picker.call("setup", _picker_scroll, null, Callable(self, "_close_picker"))
+
+	_edge_capture = EdgeSwipeBack.new()
+	_edge_capture.name = "EdgeSwipeCapture"
+	add_child(_edge_capture)
+	_edge_capture.call("setup", Callable(self, "_on_capture_edge_back"), Callable(self, "_capture_edge_active"))
+
+
+func _capture_edge_active() -> bool:
+	return _capture_modal != null and _capture_modal.visible and not _capture_action.is_empty()
+
+
+func _on_capture_edge_back() -> void:
+	_cancel_capture("", false)
+
+
+func request_back() -> bool:
+	if _picker_modal.visible:
+		_close_picker()
+		return true
+	if _capture_modal.visible:
+		_cancel_capture("", false)
+		return true
+	_on_back_pressed()
+	return true
 
 
 func _process(_delta: float) -> void:
@@ -241,8 +285,9 @@ func _apply_layout() -> void:
 	_rows_grid.columns = 1
 	_rows_grid.size = Vector2(_rows_scroll.size.x, 0.0)
 	_rows_grid.custom_minimum_size = Vector2(_rows_scroll.size.x, 0.0)
+	var row_h: float = 48.0 if compact else float(ROW_HEIGHT)
 	for action: String in _rows:
-		(_rows[action] as Button).custom_minimum_size = Vector2(0, ROW_HEIGHT)
+		(_rows[action] as Button).custom_minimum_size = Vector2(0, row_h)
 	# Modals always fit the current screen; rewrap their titles for the width.
 	if _picker_modal != null and _picker_modal.has_method("fit_to_ui"):
 		_picker_modal.fit_to_ui(PICKER_FRACTION[0], PICKER_FRACTION[1], PICKER_FRACTION[2], PICKER_FRACTION[3])
@@ -286,7 +331,7 @@ func _build_picker_modal() -> void:
 
 	for profile_name in Controls.get_profile_names():
 		var button := Button.new()
-		button.custom_minimum_size = Vector2(0, MimiThemeFactory.BUTTON_HEIGHT)
+		button.custom_minimum_size = Vector2(0, 52.0)
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.clip_text = true
 		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -636,6 +681,17 @@ func get_debug_summary() -> Dictionary:
 		"reset_profile_rect": _rect_dict(_reset_profile_button),
 		"reset_all_rect": _rect_dict(_reset_all_button),
 		"back_rect": _rect_dict(_back_button),
+		"rows_scroll_rect": _rect_dict(_rows_scroll),
+		"rows_scroll_vertical": _rows_scroll.scroll_vertical,
+		"rows_scroll_max": int(_touch_rows.call("_max_scroll")) if _touch_rows != null else 0,
+		"touch_rows": _touch_rows.call("get_ui_state") if _touch_rows != null else {},
+		"touch_picker": _touch_picker.call("get_ui_state") if _touch_picker != null else {},
+		"picker_open": _picker_modal != null and _picker_modal.visible,
+		"picker_scroll_rect": _rect_dict(_picker_scroll),
+		"picker_scroll_vertical": _picker_scroll.scroll_vertical if _picker_scroll != null else 0,
+		"picker_scroll_max": int(_touch_picker.call("_max_scroll")) if _touch_picker != null else 0,
+		"capture_open": _capture_modal != null and _capture_modal.visible,
+		"status_key": _status_key,
 	}
 
 

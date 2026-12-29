@@ -10,6 +10,8 @@ signal focused_option(definition: Dictionary)
 
 const NavRepeat = preload("res://src/ui/models/nav_repeat.gd")
 const TextFit = preload("res://src/ui/models/text_fit.gd")
+const OptionPickerSheet = preload("res://src/ui/components/option_picker_sheet.gd")
+const TouchGesture = preload("res://src/ui/models/touch_gesture.gd")
 
 var option_key := ""
 var _definition: Dictionary = {}
@@ -90,6 +92,50 @@ func _gui_input(event: InputEvent) -> void:
 
 func _on_pressed() -> void:
 	cycle(1)
+
+
+## Touch activation routed by TouchScroll: two-value options toggle directly,
+## three or more open the single-choice bottom sheet.
+func handle_touch_tap() -> void:
+	if disabled or _values.is_empty():
+		return
+	if TouchGesture.row_opens_picker(_values.size()):
+		_open_picker_sheet()
+		return
+	cycle(1)
+
+
+func handle_touch_swipe(direction: int) -> void:
+	if disabled or _values.size() <= 1 or direction == 0:
+		return
+	cycle(1 if direction > 0 else -1)
+
+
+func touch_picker_options() -> Array:
+	var out: Array = []
+	for raw: Variant in _values:
+		var item: Dictionary = raw
+		out.append({ "text": str(item.get("label", item.get("value", ""))) })
+	return out
+
+
+func touch_picker_title() -> String:
+	return str(_definition.get("label", option_key))
+
+
+func _open_picker_sheet() -> void:
+	OptionPickerSheet.open_for_row(self, touch_picker_title(), touch_picker_options(), _selected, Callable(self, "_on_picker_picked"))
+
+
+func _on_picker_picked(index: int) -> void:
+	if index < 0 or index >= _values.size():
+		return
+	if index == _selected:
+		return
+	_selected = index
+	_refresh_text()
+	Sfx.play("toggle")
+	value_changed.emit(option_key, get_value())
 
 
 func _on_focus_entered() -> void:

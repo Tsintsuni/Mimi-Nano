@@ -163,8 +163,8 @@ controls.action_l2,L2,L2
 controls.action_r2,R2,R2
 controls.action_l3,L3,L3
 controls.action_r3,R3,R3
-controls.action_select,Select,Seleccionar
-controls.action_start,Start,Inicio
+controls.action_select,Select,Select
+controls.action_start,Start,Start
 player.core_settings,Core options,Opciones de núcleo
 core_options.title,Core options,Opciones de núcleo
 core_options.screen_title,Core options,Opciones de núcleo
@@ -255,8 +255,8 @@ core_options.launch_once,Launch a game with %s once to load its options,Inicia u
 confirm.delete_game_title,Delete game?,¿Eliminar juego?
 confirm.delete_game_body,Delete %s with its saves and save states?,¿Eliminar %s con sus partidas y estados guardados?
 touch.menu,MENU,MENÚ
-touch.select,SEL,SEL
-touch.start,START,INICIO
+touch.select,SELECT,SELECT
+touch.start,START,START
 touch.rewind,REWIND,REBOBINAR
 touch.fast_forward,FAST FWD,AV. RÁPIDO
 home.add_short,Add,Agregar

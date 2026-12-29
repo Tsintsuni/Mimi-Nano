@@ -13,6 +13,7 @@ const GameKey = preload("res://src/ui/models/game_key.gd")
 const GameGeometry = preload("res://src/ui/models/game_geometry.gd")
 const ScreenFit = preload("res://src/ui/models/screen_fit.gd")
 const NavRepeat = preload("res://src/ui/models/nav_repeat.gd")
+const TouchGesture = preload("res://src/ui/models/touch_gesture.gd")
 const ShaderLibrary = preload("res://src/ui/models/shader_library.gd")
 const TextFit = preload("res://src/ui/models/text_fit.gd")
 const FlashGuard = preload("res://src/ui/models/flash_guard.gd")
@@ -44,6 +45,7 @@ func _ready() -> void:
 	_test_state_store_paths()
 	_test_touch_layout()
 	_test_touch_gamepad()
+	_test_touch_gesture()
 	_test_localization()
 	_restore_config()
 	var summary := "%d checks, %d failed" % [checks, failures]
@@ -582,6 +584,15 @@ func _test_touch_layout() -> void:
 							port_primary = false
 		_check(port_ok, "touch layout %s: portrait deck is below the video, exact ids, no overlap, >= 48px, inside safe area" % system)
 		_check(port_primary, "touch layout %s: every portrait touch control is >= 48 logical px" % system)
+	# SELECT / START fit their touch pills in both locales at the standard sizes.
+	for system: String in systems:
+		for size: Vector2 in [Vector2(817, 383), Vector2(914, 411), Vector2(411, 914)]:
+			var layout: Dictionary = TouchLayout.build(system, 65, 100, { "size": size })
+			for pair: Array in [["select", "touch.select"], ["start", "touch.start"]]:
+				var rect: Rect2 = TouchLayout.button_by_id(layout, str(pair[0])).get("rect", Rect2())
+				for locale: String in ["en", "es_MX"]:
+					var text: String = Locale.lookup_for_test(locale, str(pair[1]))
+					_check(TextFit.text_fits(text, rect.size.x - 8.0, MimiThemeFactory.SMALL_FONT_SIZE), "touch %s label '%s' fits its pill at %.0fx%.0f (%s)" % [str(pair[0]), text, size.x, size.y, locale])
 	# Button counts / default options.
 	_check((TouchLayout.build("NES").get("buttons", []) as Array).size() == 11, "NES layout has 11 buttons")
 	_check((TouchLayout.build("Game Boy", 65, 100, {}).get("buttons", []) as Array).size() == 11, "Game Boy layout has 11 buttons")
@@ -805,6 +816,27 @@ func _is_likely_locale_key(literal: String) -> bool:
 	return true
 
 
+func _test_touch_gesture() -> void:
+	_check(TouchGesture.classify_drag(Vector2(0, 5)) == "none", "touch gesture: small movement stays a tap")
+	_check(TouchGesture.classify_drag(Vector2(3, 15)) == "vertical", "touch gesture: vertical drag classifies as scroll")
+	_check(TouchGesture.classify_drag(Vector2(-20, 5)) == "horizontal", "touch gesture: horizontal drag classifies as swipe")
+	_check(TouchGesture.classify_drag(Vector2(12, 12)) == "vertical", "touch gesture: diagonal tie scrolls instead of swiping")
+	_check(TouchGesture.is_edge_candidate(14.0, 14.0) and TouchGesture.is_edge_candidate(35.0, 14.0), "touch gesture: left-edge strip starts an edge swipe")
+	_check(not TouchGesture.is_edge_candidate(90.0, 14.0), "touch gesture: middle of the list is not an edge swipe")
+	_check(TouchGesture.edge_triggered(Vector2(60, 8)) and not TouchGesture.edge_triggered(Vector2(60, 70)) and not TouchGesture.edge_triggered(Vector2(40, 0)), "touch gesture: edge back requires a rightward mostly-horizontal swipe")
+	_check(TouchGesture.swipe_direction(Vector2(-40, 5)) == 1 and TouchGesture.swipe_direction(Vector2(40, 5)) == -1, "touch gesture: horizontal value swipe direction")
+	_check(TouchGesture.swipe_direction(Vector2(10, 0)) == 0 and TouchGesture.swipe_direction(Vector2(40, 40)) == 0, "touch gesture: tiny/diagonal swipes do not change values")
+	_check(is_equal_approx(TouchGesture.smoothed_velocity(0.0, 16.0, 0.016), 550.0), "touch gesture: smoothed velocity follows finger speed")
+	_check(TouchGesture.clamp_fling(10.0) == 0.0 and is_equal_approx(TouchGesture.clamp_fling(9000.0), TouchGesture.MAX_FLING_SPEED) and is_equal_approx(TouchGesture.clamp_fling(-9000.0), -TouchGesture.MAX_FLING_SPEED), "touch gesture: fling velocity clamps and ignores tiny releases")
+	var mid: Dictionary = TouchGesture.step_inertia(100.0, 1000.0, 0.016, 500.0)
+	_check(float(mid["scroll"]) < 100.0 and float(mid["scroll"]) > 80.0 and float(mid["velocity"]) > 800.0, "touch gesture: fling decreases scroll and decays velocity")
+	var hit_end: Dictionary = TouchGesture.step_inertia(10.0, 2000.0, 0.05, 500.0)
+	_check(float(hit_end["scroll"]) == 0.0 and float(hit_end["velocity"]) == 0.0, "touch gesture: fling stops at the top edge")
+	var capped: Dictionary = TouchGesture.step_inertia(495.0, -2000.0, 0.05, 500.0)
+	_check(float(capped["scroll"]) == 500.0 and float(capped["velocity"]) == 0.0, "touch gesture: fling stops at the bottom edge")
+	_check(not TouchGesture.row_opens_picker(2) and TouchGesture.row_opens_picker(3), "touch gesture: 2-option rows toggle directly, 3+ open the picker")
+
+
 func _test_localization() -> void:
 	var issues: Array = Locale.validate_catalog()
 	_check(issues.is_empty(), "locale catalog validates: " + str(issues.slice(0, 4)))
@@ -841,6 +873,12 @@ func _test_localization() -> void:
 			unused.append(str(key))
 	_check(unused.is_empty(), "no unused keys in the catalog: " + str(unused.slice(0, 12)))
 	# Specific new strings exist in both locales and have expected placeholders.
+	# Start/Select keep their English controller names in Mexican Spanish, both
+	# on the touch gamepad and in the controller remapping screen.
+	for key: String in ["controls.action_select", "controls.action_start", "touch.select", "touch.start"]:
+		_check(Locale.lookup_for_test("es_MX", key) == Locale.lookup_for_test("en", key), "es_MX keeps English label for " + key)
+	_check(Locale.lookup_for_test("es_MX", "touch.select") == "SELECT" and Locale.lookup_for_test("es_MX", "touch.start") == "START", "touch gamepad buttons read SELECT and START in Spanish")
+	_check(Locale.lookup_for_test("es_MX", "controls.action_select") == "Select" and Locale.lookup_for_test("es_MX", "controls.action_start") == "Start", "controller mapping rows read Select and Start in Spanish")
 	for key: String in ["home.empty_hint", "home.import_added", "web.error_load_failed", "settings.touch_opacity", "settings.storage_usage", "confirm.delete_game_body", "core_options.launch_once", "player.saving"]:
 		_check(Locale.has_key(key), "catalog has key " + key)
 		_check(Locale.lookup_for_test("es_MX", key) != Locale.lookup_for_test("en", key), "es_MX text differs for " + key)

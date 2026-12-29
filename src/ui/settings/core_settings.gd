@@ -12,6 +12,8 @@ const CoreOptionsPanel = preload("res://src/ui/components/core_options_panel.gd"
 const PixelBackdrop = preload("res://src/ui/components/pixel_backdrop.gd")
 const SfxFeedback = preload("res://src/ui/components/sfx_feedback.gd")
 const CoreCatalog = preload("res://src/core/core_catalog.gd")
+const OptionPickerSheet = preload("res://src/ui/components/option_picker_sheet.gd")
+const TouchScroll = preload("res://src/ui/components/touch_scroll.gd")
 
 var _title_label: Label
 var _scroll: ScrollContainer
@@ -20,6 +22,7 @@ var _status_label: Label
 var _back_button: Button
 var _hints: Label
 var _panel: Control
+var _touch_scroll: Control
 var _core_buttons: Dictionary = {}
 var _selected_button: Button
 var _status_key := ""
@@ -42,6 +45,9 @@ func _ready() -> void:
 
 
 func request_back() -> bool:
+	if OptionPickerSheet.has_active():
+		OptionPickerSheet.close_active()
+		return true
 	if _panel.visible:
 		_panel.handle_input(_back_event())
 		return true
@@ -113,6 +119,11 @@ func _build() -> void:
 	])
 	add_child(_hints)
 
+	_touch_scroll = TouchScroll.new()
+	_touch_scroll.name = "TouchScroll"
+	add_child(_touch_scroll)
+	_touch_scroll.call("setup", _scroll, null, Callable(self, "request_back"))
+
 
 ## Responsive layout: title, scrolling core list, hint and full-width BACK.
 func _apply_layout() -> void:
@@ -137,13 +148,17 @@ func _apply_layout() -> void:
 	_scroll.position = Vector2(content.position.x + 4.0, scroll_y)
 	_scroll.size = Vector2(content.size.x - 8.0, maxf(60.0, _status_label.position.y - 6.0 - scroll_y))
 	_list.custom_minimum_size = Vector2(_scroll.size.x, 0.0)
+	var core_h := 48.0 if compact else 56.0
 	for base: String in _core_buttons:
-		(_core_buttons[base] as Button).custom_minimum_size = Vector2(0, 52.0)
+		(_core_buttons[base] as Button).custom_minimum_size = Vector2(0, core_h)
 
-	_panel = CoreOptionsPanel.new()
-	_panel.name = "CoreOptionsPanel"
-	add_child(_panel)
-	_panel.closed.connect(_on_panel_closed)
+	if _panel == null:
+		_panel = CoreOptionsPanel.new()
+		_panel.name = "CoreOptionsPanel"
+		add_child(_panel)
+		_panel.closed.connect(_on_panel_closed)
+		_touch_scroll.blockers.append(_panel)
+		move_child(_touch_scroll, get_child_count() - 1)
 
 
 func _refresh_texts() -> void:
@@ -236,7 +251,17 @@ func get_debug_summary() -> Dictionary:
 		if not rect.is_empty():
 			rect["id"] = base
 			rects.append(rect)
-	return { "core_rects": rects, "back_rect": _rect_dict(_back_button) }
+	return {
+		"core_rects": rects,
+		"back_rect": _rect_dict(_back_button),
+		"scroll_rect": _rect_dict(_scroll),
+		"scroll_vertical": _scroll.scroll_vertical,
+		"scroll_max": int(_touch_scroll.call("_max_scroll")) if _touch_scroll != null else 0,
+		"touch": _touch_scroll.call("get_ui_state") if _touch_scroll != null else {},
+		"panel_open": _panel != null and _panel.visible,
+		"picker_open": OptionPickerSheet.has_active(),
+		"picker": OptionPickerSheet.active_debug(),
+	}
 
 
 func get_ui_state() -> Dictionary:
@@ -248,6 +273,7 @@ func get_ui_state() -> Dictionary:
 		"back_button": _back_button,
 		"hints": _hints,
 		"panel": _panel,
+		"touch_scroll": _touch_scroll,
 		"core_buttons": _core_buttons,
 		"selected_button": _selected_button,
 		"status_key": _status_key,

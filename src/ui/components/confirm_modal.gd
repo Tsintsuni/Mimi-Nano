@@ -10,6 +10,7 @@ signal cancelled
 const MimiModal = preload("res://src/ui/components/mimi_modal.gd")
 const ActionHints = preload("res://src/ui/components/action_hints.gd")
 const TextFit = preload("res://src/ui/models/text_fit.gd")
+const EdgeSwipeBack = preload("res://src/ui/components/edge_swipe_back.gd")
 
 var modal: MimiModal
 var _title_plain := ""
@@ -67,6 +68,10 @@ func _init() -> void:
 		{ "text": "action.cancel", "action": "mimi_back", "keyboard": "ESC" },
 	])
 	column.add_child(_hints)
+	var edge_back := EdgeSwipeBack.new()
+	edge_back.name = "EdgeSwipeBack"
+	add_child(edge_back)
+	edge_back.call("setup", Callable(self, "cancel"), Callable(self, "_edge_active"))
 	_refresh_texts()
 
 
@@ -123,6 +128,10 @@ func cancel() -> void:
 
 
 func is_open() -> bool:
+	return visible
+
+
+func _edge_active() -> bool:
 	return visible
 
 
