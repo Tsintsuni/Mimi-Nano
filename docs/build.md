@@ -99,6 +99,31 @@ node scripts/serve.mjs 8060 build/web
 (`application/wasm` for `.wasm`, `application/octet-stream` for `.pck`) and
 **no** COOP/COEP headers (the single-threaded build does not need them).
 
+## 3b. Publish to GitHub Pages (licenses + corresponding source)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\deploy_pages.ps1
+```
+
+`deploy_pages.ps1` runs `export_web.ps1`, then `scripts/make_source_bundle.sh`
+(WSL) to archive the committed repo tree plus the four pinned/patched core
+source trees (no `.git`, no ROMs, no compiled cores) into
+`build/source/mimi-nano-source-<short>.tar.gz`, writes `version.json`, copies
+both into `build/web/source/` + `build/web/version.json`, adds `.nojekyll`,
+checks that `build/web` contains no ROM/archive/log files and includes the
+four core modules, then publishes only `build/web` on an orphan `gh-pages`
+branch (force-pushed, one fresh deploy commit). Push `main` first (or use the
+normal git flow) so `/source/` matches the online repo. The site lives at
+`https://tsintsuni.github.io/Mimi-Nano/`.
+
+License texts are refreshed from the pinned core checkouts with
+`wsl -d Ubuntu -- bash scripts/refresh_licenses.sh`; `scripts/post_export.mjs`
+copies `web/licenses.html` and `web/licenses/*.txt` into every build, adds
+`lang="es-MX"` to `index.html` and serves `licenses/` from the PWA precache.
+
+`docs/android-test.md` describes the real-phone checks; `scripts/test_all.ps1`
+includes `touch_home.mjs` and `transport_flow.mjs` in the desktop sweep.
+
 ## 4. Tests
 
 Run sequentially (suites share `user://`, ports or `build/`).
@@ -121,6 +146,8 @@ node tests/e2e/error_flows.mjs
 node tests/e2e/stress.mjs
 node tests/e2e/media_settings.mjs
 node tests/e2e/responsive_flow.mjs          # portrait/landscape responsive UI
+node tests/e2e/touch_home.mjs                # Android-style Home gestures/sheet/es_MX
+node tests/e2e/transport_flow.mjs            # hold FF/rewind + audio/video sync
 node tests/e2e/core_matrix.mjs --require-all
 node tests/e2e/captures.mjs                 # writes build/screenshots/captures/*.png
 ```
@@ -133,16 +160,25 @@ see `docs/android-test.md` for the prerequisites of each):
 node tests/e2e/phone_matrix.mjs              # fixtures, 30 s perf, full touch flow
 node tests/e2e/phone_responsive.mjs          # portrait/landscape, rotation, keyboard
 node tests/e2e/phone_shader.mjs              # set MIMI_PHONE_ORIENTATION=portrait|landscape
-$env:MIMI_PHONE_URL = "<https-origin>"       # for the installed-PWA library
+node tests/e2e/phone_controls.mjs            # Android Home + audio sync + transport hold
+$env:MIMI_PHONE_URL = "https://tsintsuni.github.io/Mimi-Nano"  # Pages origin
 node tests/e2e/phone_import_roms.mjs [--fresh]   # D:\ROM -> DocumentsUI picker
 node tests/e2e/phone_roms.mjs                # boot all 103 imported titles
 node tests/e2e/phone_installed.mjs           # WebAPK launcher + offline cold start
 ```
 
+`phone_import_roms.mjs` supports `MIMI_IMPORT_SINGLE=0` to force multi-select
+batches when the single-file fallback is unreliable on that DocumentsUI
+build. `phone_installed.mjs` now targets the GitHub Pages WebAPK
+(`org.chromium.webapk.a51174e7cb6ba3df4_v2`) and checks the permanent origin,
+bottom navigation Home, transport dock and measured A/V sync.
+
 `tests/e2e/phone_lib.mjs` reads `MIMI_PHONE_URL` (default
 `http://localhost:8060`); for the HTTPS origin pass it to both the import and
-browser scripts. Never commit or serve ROM files: the HTTPS tunnel exposes
-only `build/web`.
+browser scripts. The public PWA is served at
+`https://tsintsuni.github.io/Mimi-Nano/` from `build/web` only; its source
+archive is `source/mimi-nano-source-<short>.tar.gz` at the site root and
+`version.json` records the deployed commit. Never commit or serve ROM files.
 
 `scripts/test_all.ps1` runs the whole sweep in order and stops on the first
 failure. Each E2E script starts its own `serve.mjs` on its own port

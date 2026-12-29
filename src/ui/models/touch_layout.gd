@@ -262,7 +262,7 @@ static func _build_portrait(buttons: Array, sys: String, scale: float, size: Vec
 	if has_shoulders:
 		# Shoulders get their own row under the transport dock so they are not
 		# adjacent to REWIND / FAST FORWARD.
-		var sh_gap := 8.0
+		var sh_gap := 12.0
 		var sh_y := deck_top + transport_h + sh_gap
 		var sh_h := clampf(SHOULDER_HEIGHT, 44.0, 52.0)
 		var sh_w := floorf((deck_w - 12.0) / 2.0)

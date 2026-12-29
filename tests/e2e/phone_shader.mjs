@@ -310,7 +310,7 @@ async function main() {
 		checks.ok(perf.workerFps >= 55, "full shader stack: worker >= 55 fps (" + perf.workerFps.toFixed(1) + ")");
 		checks.ok(perf.presentedFps >= 45, "full shader stack: presented >= 45 fps (" + perf.presentedFps.toFixed(1) + ")");
 		checks.ok(perf.audioDropped <= 5, "full shader stack: audio drops low (" + perf.audioDropped + ")");
-		checks.ok(perf.audioMode === "web_audio" && perf.aheadMinMs > 20, "full shader stack: Web Audio keeps a positive scheduled lead (" + perf.aheadMinMs + ".." + perf.aheadMaxMs + " ms)");
+		checks.ok(perf.audioMode === "web_audio" && perf.aheadMinMs > 0 && perf.aheadMaxMs <= 140, "full shader stack: Web Audio keeps a low adaptive lead (" + perf.aheadMinMs + ".." + perf.aheadMaxMs + " ms; old policy 140+ ms)");
 
 		// ---- restore No shaders --------------------------------------------
 		await sleep(400);

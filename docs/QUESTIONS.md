@@ -4,28 +4,45 @@ Only open items live here. Resolved items are summarized at the bottom.
 
 ## Open
 
-1. **Permanent HTTPS host for the installed PWA / library.** The WebAPK
-   installed on the moto g34 is bound to the temporary HTTPS origin used for
-   its installation (a quick tunnel exposing only `build/web`; ROMs are never
-   served through it). The service worker precaches the whole app (engine,
-   all four cores, icons) so the installed app and its IndexedDB library work
-   offline, but Chrome only checks for app updates / keeps the WebAPK stable
-   while that exact origin exists. For long-term use, choose a stable HTTPS
-   host (or re-install from a new HTTPS origin and re-import the library
-   there - storage is origin-scoped).
-
-2. **Public distribution license review.** Nestopia (GPL-2.0), Gambatte
-   (GPL-2.0), Snes9x (Snes9x license), mGBA (MPL-2.0). Fine for local
-   personal use; before publishing binaries or a hosted build, confirm you
-   are comfortable with the source-offer obligations and attribution.
-
-3. **Physical gamepad verification.** No Bluetooth/USB controller was
+1. **Physical gamepad verification.** No Bluetooth/USB controller was
    available on the dev machine or the moto g34. Keyboard input, touch
    gamepad and the controller remapping screen are tested; the Godot
    Gamepad API path itself is untested with real hardware. Connect a gamepad
    to the phone (or Edge on desktop) to verify, or accept it as untested.
+2. **Android device audio output latency.** The moto g34 reports ~192 ms
+   `AudioContext.outputLatency`; video is delayed to keep A/V in sync, which
+   adds the same lag to touch-to-screen response on that device. A lower
+   latency audio path would need a native wrapper or a different browser/device
+   (on desktop-class output latency the automatic video delay is <70 ms). See
+   `docs/android-test.md` for measured numbers.
 
 ## Resolved during the build
+
+- **Permanent HTTPS origin + public license compliance (option A).** The user
+  made the GitHub repository public (`Tsintsuni/Mimi-Nano`) and chose option A
+  (public source + public site). `LICENSE` is GPL-2.0, notices live in
+  `THIRD_PARTY_NOTICES.md`, texts in `web/licenses/`, and the site publishes
+  `licenses.html`, `/licenses/`, `version.json` and `/source/<corresponding
+  source>.tar.gz` (repo source at the deployed commit plus the four pinned,
+  patched core source trees). `scripts/deploy_pages.ps1` exports, verifies 0
+  ROM/archive files, builds the source archive and force-pushes only
+  `build/web` to an orphan `gh-pages` branch. GitHub Pages serves the PWA at
+  `https://tsintsuni.github.io/Mimi-Nano/` (subpath scope verified, SW
+  precaches 35 entries and reloads offline; see `docs/android-test.md`).
+  The old tunnel-only WebAPK packages were uninstalled; the new Pages WebAPK
+  is `org.chromium.webapk.a51174e7cb6ba3df4_v2`.
+
+- **Audio lag between gameplay and sound.** Root cause measured on the
+  moto g34: Chrome reports `AudioContext.outputLatency` = 192 ms for active
+  output (baseLatency 80 ms; independent of sampleRate 44.1/48 kHz and
+  latencyHint), while the old bridge scheduled 140 ms ahead on top of that,
+  so audio trailed the picture by >300 ms. The bridge now schedules with a
+  low adaptive lookahead (avg ~57 ms on phone, avg lead 43 ms on desktop) and
+  delays video frames by (audio pipeline - 20 ms display allowance), keeping
+  A/V offset near one frame; adaptive boost stops repeated underruns after
+  warm-up (drops 0). Desktop headless: pipeline ~85 ms, video delay ~65 ms;
+  phone: pipeline ~245 ms, video delay ~225 ms. Measured in
+  `transport_flow.mjs` and `phone_controls.mjs` (`docs/android-test.md`).
 
 - **HTTPS origin for real PWA installation (WebAPK) and offline play.** With
   the user's approval a temporary HTTPS tunnel was used to expose only the

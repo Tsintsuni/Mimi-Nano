@@ -75,7 +75,12 @@ async function gotoImportFolder(folder) {
 			// Wait for entries to appear (DocumentsUI briefly shows "Sin elementos").
 			for (let w = 0; w < 8; w++) {
 				const ns = uiDump();
-				if (ns.some((n) => n.text && n.text.endsWith(".zip"))) return ns;
+				if (ns.some((n) => n.text && n.text.endsWith(".zip"))) {
+					// Let the folder-open animation settle so the accessibility
+					// tree lists every visible row (not a mid-transition subset).
+					await sleep(950);
+					return uiDump();
+				}
 				await sleep(500);
 			}
 			return uiDump();
@@ -121,16 +126,31 @@ async function gotoImportFolder(folder) {
 // translucent top bar; those are not tappable.
 function visibleZipRows(nodes) {
 	const out = [];
+	const seen = new Set();
 	for (const n of nodes) {
 		if (!n.text || !n.text.endsWith(".zip")) continue;
-		if (n.bounds[1] < 395 || n.bounds[3] > 1282) continue;
+		if (n.bounds[1] < 200 || n.bounds[3] > 1282) continue;
+		// uiautomator sometimes exposes the same row twice (item + child);
+		// keep one node per text+position so multi-select never taps a row
+		// twice (which would toggle it off).
+		const key = n.text + "|" + n.bounds.join(",");
+		if (seen.has(key)) continue;
+		seen.add(key);
 		out.push(n);
 	}
 	out.sort((a, b) => a.bounds[1] - b.bounds[1]);
 	return out;
 }
 function allZipTexts(nodes) {
-	return nodes.filter((n) => n.text && n.text.endsWith(".zip") && n.bounds[3] > 100 && n.bounds[1] < 1290).map((n) => n.text);
+	const out = [];
+	const seen = new Set();
+	for (const n of nodes) {
+		if (!n.text || !n.text.endsWith(".zip") || n.bounds[3] <= 100 || n.bounds[1] >= 1290) continue;
+		if (seen.has(n.text)) continue;
+		seen.add(n.text);
+		out.push(n.text);
+	}
+	return out;
 }
 
 async function scrollList(dir) {
@@ -138,7 +158,7 @@ async function scrollList(dir) {
 	// short drag (~4 rows of the 98px list) avoids the fling momentum that
 	// would skip rows between pages; every row therefore passes through the
 	// middle of the list viewport on some page.
-	if (dir === "down") adb(["shell", "input", "swipe", "360", "1050", "360", "650", "1400"]);
+	if (dir === "down") adb(["shell", "input", "swipe", "360", "1000", "360", "750", "1200"]);
 	else adb(["shell", "input", "swipe", "360", "650", "360", "1100", "300"]);
 	await sleep(950);
 }
@@ -149,8 +169,9 @@ async function scrollPickerToTop(sortedFirstZip) {
 	for (let i = 0; i < 8; i++) {
 		const nodes = uiDump();
 		const rows = visibleZipRows(nodes);
-		const first = rows.length ? rows[0].text : "";
-		if (first === sortedFirstZip && rows[0].bounds[1] >= 395) return nodes;
+		const all = allZipTexts(nodes);
+		const first = all.length ? all[0] : (rows.length ? rows[0].text : "");
+		if (first === sortedFirstZip) return nodes;
 		if (i > 0 && first === prev) return nodes;
 		prev = first;
 		await scrollList("up");
@@ -207,11 +228,22 @@ async function importBatch(page, folder, files, selectNodes) {
 	adbTap(first.cx, first.cy, 900);
 	await sleep(900);
 	for (let k = 1; k < selectNodes.length; k++) {
-		const nodes = uiDump();
-		const n = nodes.find((x) => x.text === selectNodes[k].text && x.bounds[1] >= 395 && x.bounds[3] <= 1282);
+		let n = null;
+		for (let attempt = 0; attempt < 3 && !n; attempt++) {
+			const nodes = uiDump();
+			n = nodes.find((x) => x.text === selectNodes[k].text && x.bounds[1] >= 200 && x.bounds[3] <= 1282) || null;
+			if (!n) await sleep(350);
+		}
 		if (!n) { console.log("    WARN row vanished before tap: " + selectNodes[k].text); continue; }
 		adbTap(n.cx, n.cy, 70);
-		await sleep(420);
+		await sleep(500);
+	}
+	// If selection mode dropped (a row was toggled off), re-enter it by
+	// long-pressing one of the selected rows again.
+	let check = uiDump();
+	if (!check.some((n) => n.text && n.text.startsWith("Seleccionar"))) {
+		const retry = check.find((n) => n.text === selectNodes[0].text && n.bounds[1] >= 395 && n.bounds[3] <= 1282);
+		if (retry) { adbTap(retry.cx, retry.cy, 900); await sleep(800); }
 	}
 	let nodes = uiDump();
 	let confirm = nodes.find((n) => n.text && n.text.startsWith("Seleccionar"));
@@ -235,20 +267,54 @@ async function importSingleFile(page, cdp, folder, file, sortedFirst, folderZipS
 	await scrollPickerToTop(sortedFirst);
 	let found = null;
 	let prevTexts = null;
+	let sameCount = 0;
 	report.singleDebug = [];
-	for (let pageIdx = 0; pageIdx < 12 && !found; pageIdx++) {
+	for (let pageIdx = 0; pageIdx < 24 && !found; pageIdx++) {
 		const nodes = uiDump();
 		const texts = allZipTexts(nodes);
 		const rows = visibleZipRows(nodes).filter((n) => folderZipSet.has(n.text));
 		report.singleDebug.push({ folder, page: pageIdx, want: file.zip, rows: rows.map((r) => r.text), all: texts.length });
 		found = rows.find((n) => n.text === file.zip) || null;
 		if (found) break;
-		if (prevTexts != null && prevTexts.join("|") === texts.join("|")) break;
+		if (prevTexts != null && prevTexts.join("|") === texts.join("|")) {
+			sameCount += 1;
+			if (sameCount >= 5) break;
+		} else {
+			sameCount = 0;
+		}
 		prevTexts = texts;
 		await scrollList("down");
 	}
 	if (!found) {
-		if (hasDocuments()) { adb(["shell", "input", "keyevent", "4"]); await sleep(1200); }
+		// Scroll missed the row (DocumentsUI sometimes flakes on synthetic
+		// swipes): use the picker's own search box, which is deterministic and
+		// works regardless of list height/position.
+		const nodes0 = uiDump();
+		const searchBtn = nodes0.find((n) => n.desc === "Buscar") || nodes0.find((n) => n.desc === "Search");
+		if (searchBtn) {
+			adbTap(searchBtn.cx, searchBtn.cy, 80);
+			await sleep(900);
+			// DocumentsUI search is a literal substring match: use the longest
+			// run of space-separated alphanumeric words from the file name
+			// (keeps punctuation out, e.g. "Super Castlevania IV", "Silver Version").
+			const baseName = file.zip.replace(/\.zip$/i, "");
+			const runs = (baseName.match(/[A-Za-z0-9]+(?: [A-Za-z0-9]+)+/g) || []).slice().sort((a, b) => b.length - a.length);
+			const oneWord = (baseName.split(/[^A-Za-z0-9]+/).filter(Boolean).sort((a, b) => b.length - a.length)[0] || "");
+			const tokens = (runs[0] || oneWord).replace(/ /g, "%s");
+			adb(["shell", "input", "text", tokens]);
+			await sleep(1900);
+			for (let sIdx = 0; sIdx < 10 && !found; sIdx++) {
+				const ns = uiDump();
+				found = ns.find((n) => n.text === file.zip && n.bounds[1] >= 200 && n.bounds[3] <= 1282) || null;
+				if (!found) {
+					adb(["shell", "input", "swipe", "360", "1000", "360", "750", "600"]);
+					await sleep(900);
+				}
+			}
+		}
+	}
+	if (!found) {
+		if (hasDocuments()) { adb(["shell", "input", "keyevent", "4"]); await sleep(800); if (hasDocuments()) { adb(["shell", "input", "keyevent", "4"]); await sleep(1200); } }
 		throw new Error("single-file row not visible for " + file.zip + " (pages=" + JSON.stringify(report.singleDebug.slice(-3)) + ")");
 	}
 	adbTap(found.cx, found.cy, 80);
@@ -307,7 +373,7 @@ async function main() {
 				const folderZipSet = new Set(files.map((f) => f.zip));
 				// The last handful of titles (or an explicit env request) use
 				// deterministic single-file picks instead of multi-select.
-				if (remaining.length <= 12 || process.env.MIMI_IMPORT_SINGLE === "1") {
+				if ((remaining.length <= 12 && process.env.MIMI_IMPORT_SINGLE !== "0") || process.env.MIMI_IMPORT_SINGLE === "1") {
 					const file = remaining[0];
 					console.log("    single", folder, file.zip);
 					const st = await importSingleFile(page, cdp, folder, file, sortedFirst, folderZipSet);

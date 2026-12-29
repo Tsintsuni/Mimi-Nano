@@ -6,11 +6,17 @@
 #   powershell -ExecutionPolicy Bypass -File scripts/deploy_pages.ps1 -SkipExport
 param(
 	[switch]$SkipExport,
-	[switch]$NoPush
+	[switch]$NoPush,
+	[switch]$AllowDirty
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
+
+if (-not $AllowDirty) {
+	$dirty = git status --porcelain
+	if ($dirty) { throw "working tree is dirty; commit first so /source matches the deployed PWA (or pass -AllowDirty)" }
+}
 
 $remote = (git remote get-url origin).Trim()
 if ($remote -notmatch 'github\.com[:/]([^/]+)/([^/.]+)(\.git)?$') {
@@ -65,6 +71,13 @@ if ($all.Count -gt 200) { throw "unexpected file count in build/web: $($all.Coun
 if (-not (Select-String -Path (Join-Path $webDir "index.html") -Pattern 'lang="es-MX"' -Quiet)) { throw "index.html lang is not es-MX" }
 Write-Host "[deploy] verified $($all.Count) files, $(($all | Measure-Object Length -Sum).Sum) bytes, 0 forbidden files"
 
+if (-not $NoPush) {
+	$env:GIT_TERMINAL_PROMPT = "0"
+	# The source archive is built from HEAD; make sure that commit is on main
+	# so /source/ is reproducible from the public repository.
+	git push "$remote" "HEAD:refs/heads/main"
+	if ($LASTEXITCODE -ne 0) { throw "git push main failed" }
+}
 # Publish ONLY build/web on an orphan gh-pages branch (one commit per deploy).
 $stage = Join-Path $root "build\pages-stage"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }

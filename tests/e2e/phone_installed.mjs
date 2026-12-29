@@ -186,7 +186,7 @@ async function cacheInfo(page) {
 		const entries = [];
 		for (const k of keys) {
 			const c = await caches.open(k);
-			for (const r of await c.keys()) entries.push(r.url.replace(location.origin + "/", ""));
+			for (const r of await c.keys()) entries.push(new URL(r.url).pathname.replace(/^\/Mimi-Nano\//, ""));
 		}
 		return {
 			active: !!(reg && reg.active), waiting: !!(reg && reg.waiting), controller: !!navigator.serviceWorker.controller,
@@ -298,7 +298,8 @@ async function main() {
 
 	// ---- static icon/manifest checks (built PWA, same bytes served over HTTPS)
 	const manifest = JSON.parse(fs.readFileSync(path.join(projectRoot, "build", "web", "index.manifest.json"), "utf8"));
-	checks.ok(manifest.display === "standalone" && manifest.orientation === "any", "manifest: standalone display, orientation any (" + manifest.display + ", " + manifest.orientation + ")");
+	checks.ok(manifest.display === "standalone" && manifest.orientation === "any", "manifest: standalone display, orientation any (" + manifest.display + ", " + manifest.orientation + ")");	
+	checks.ok(manifest.lang === "es-MX" && manifest.start_url === "./index.html" && manifest.scope === "./", "manifest: Spanish default, relative start_url/scope for the /Mimi-Nano/ subpath");
 	checks.ok(manifest.theme_color.toLowerCase() === "#ff8a2b", "manifest theme color is Mimi orange (" + manifest.theme_color + ")");
 	const iconSources = (manifest.icons || []).map((i) => i.src);
 	checks.ok(iconSources.includes("icons/icon_192.png") && iconSources.includes("icons/icon_512.png") && iconSources.includes("icons/icon_maskable_512.png"), "manifest uses the regenerated orange icon set (" + iconSources.join(", ") + ")");
@@ -336,6 +337,11 @@ async function main() {
 	const metrics0 = await page.evaluate(() => JSON.parse(window.MimiBridge.getJsMetrics()));
 	report.steps.push({ phase: "online-portrait-home", metrics: metrics0, ui_size: snap.ui_size, insets: snap.ui_insets });
 	checks.ok(metrics0.standalone === true, "display-mode standalone is true");
+	const pageOrigin = await page.evaluate(() => ({ origin: location.origin, path: location.pathname }));
+	checks.ok(pageOrigin.origin === "https://tsintsuni.github.io" && pageOrigin.path.startsWith("/Mimi-Nano/"), "installed WebAPK runs from the permanent GitHub Pages origin (" + pageOrigin.origin + pageOrigin.path + ")");
+	checks.ok(snap.locale === "es_MX", "installed PWA starts in Mexican Spanish (" + snap.locale + ")");
+	const instTabs = snap.ui.tab_rects || [];
+	checks.ok(instTabs.length === 3 && instTabs.every((r) => r.h >= 48 && r.y > snap.ui_size[1] - 120), "installed Home uses the Android-style bottom navigation bar");
 	checks.ok(snap.ui_orientation === "portrait" && snap.ui_size[0] <= 500, "installed app portrait layout uses the full window (" + JSON.stringify(snap.ui_size) + ", viewport " + JSON.stringify(metrics0.viewport) + ")");
 	checks.ok(Math.abs(snap.ui_size[1] - metrics0.viewport[1]) <= 1 && Math.abs(snap.ui_size[0] - metrics0.viewport[0]) <= 1, "logical canvas fills the standalone window");
 	checks.ok(Number(snap.library_count) === 103, "installed PWA shares the 103-title D:\\ROM library (" + snap.library_count + ")");
@@ -363,6 +369,9 @@ async function main() {
 	report.steps.push({ phase: "online-portrait-game", core: game.active_core, rom: game.active_rom_id, video: game.video_rect, ui_size: game.ui_size });
 	checks.ok(game.active_core === "Gambatte" && game.frames_presented >= 15, "launched a Game Boy title inside the installed PWA (" + game.active_rom_id + ")");
 	checks.ok(Number(game.audio_frames_pulled) > 0, "audio frames are pulled in the installed PWA (" + game.audio_frames_pulled + ")");
+	const gameButtons = (game.ui.touchpad_buttons || []).map((b) => b.id);
+	checks.ok(gameButtons.includes("rewind") && gameButtons.includes("fast_forward") && gameButtons.includes("pause"), "installed game touch deck exposes Rebobinar / Men? / Avance r?pido");
+	checks.ok(Number(game.audio_output_latency_ms) > 0 && Number(game.video_delay_ms) > 0 && Math.abs(Number(game.video_delay_ms) - (Number(game.audio_pipeline_ms) - 20)) <= 20, "installed PWA aligns video delay with measured audio pipeline (" + game.audio_pipeline_ms + " ms audio, " + game.video_delay_ms + " ms video delay)");
 	const vp = game.video_rect || {};
 	checks.ok(vp.w >= game.ui_size[0] - 2 && vp.y <= 16 && vp.y + vp.h <= game.ui_size[1] * 0.62, "portrait game video fills the top band (" + JSON.stringify(vp) + ")");
 	const act1 = await frameActivity(page, await cdpFor(page), "portrait_game");

@@ -196,12 +196,10 @@ surface visible above the sheet and below the debug overlay.
 
 ## Not verified on the phone / limitations
 
-- **Permanent HTTPS origin.** The WebAPK install/offline run used a temporary
-  HTTPS tunnel (serving only `build/web`); the installed PWA keeps working
-  offline after that tunnel is gone (SW precache + IndexedDB), but updates and
-  a stable origin require a permanent HTTPS host (see `docs/QUESTIONS.md`
-  item 1). Browser-mode Chrome toolbars still consume screen height on
-  `http://localhost` (411x761 CSS portrait vs 411x817 standalone).
+- **Permanent HTTPS origin.** Resolved by publishing the static PWA to
+  GitHub Pages (`https://tsintsuni.github.io/Mimi-Nano/`); the installed
+  WebAPK now points at that stable origin, and updates keep the IndexedDB
+  library (see the Follow-up 35 section below and `docs/QUESTIONS.md`).
 - **Physical gamepad** (Bluetooth/USB) - none available.
 - **Long-run memory stability (2 minutes)** - the matrix measures 30 s per
   core; memory is not sampled continuously (Chrome's `performance.memory`
@@ -349,10 +347,13 @@ Chrome 159.0.8154.112, 720x1600, 280 dpi, dpr 1.75, arm64-v8a).
     `installed_landscape_game.png`, `installed_landscape_pause.png`,
     `installed_offline_home.png`, `installed_offline_game.png`,
     `installed_offline_landscape_game.png`.
-- The tunnel session later ended; the installed PWA's SW cache already held
-  the final export (cache key above) and continues to launch/play offline
-  from the icon without the tunnel. A permanent HTTPS host is still needed
-  for future WebAPK updates (see `docs/QUESTIONS.md`).
+- **Resolved by the GitHub Pages deployment below:** that temporary tunnel was
+  replaced by the permanent public HTTPS origin
+  `https://tsintsuni.github.io/Mimi-Nano/` (GitHub Pages, `main` source +
+  orphan `gh-pages` static build); the old tunnel WebAPKs were uninstalled and
+  the PWA was reinstalled from Pages as
+  `org.chromium.webapk.a51174e7cb6ba3df4_v2`. The corresponding source and
+  license texts are served from the same origin.
 
 ### Full suites after the changes
 
@@ -365,3 +366,156 @@ Chrome 159.0.8154.112, 720x1600, 280 dpi, dpr 1.75, arm64-v8a).
   `index.html` 5,978 B, `index.service.worker.js` 6,237 B,
   `index.manifest.json` 684 B; manifest icons are the four orange files;
   `build/web` contains no ROM/archive files.
+
+## Follow-up 35 - Android-style touch Home, es_MX priority, hold transport, A/V sync, GitHub Pages
+
+Date: 2026-12-28 evening. Device unchanged (moto g34 5G `ZY32JL6FX5`,
+Android 17, Chrome 159.0.8154.112, 720x1600, 280 dpi, dpr 1.75, arm64-v8a).
+App code commit `d84af60` (Pages origin `https://tsintsuni.github.io/Mimi-Nano/`).
+
+### Spanish-first UI
+
+- `Locale.FALLBACK_LOCALE = "es_MX"`; `_resolve_initial()` uses `MIMI_LOCALE`,
+  then saved `Config.locale`, then always `es_MX` (OS locale no longer selects
+  English). `post_export.mjs` patches `<html lang="es-MX">` and
+  `manifest.lang = "es-MX"`.
+- New keys in `src/i18n/strings.csv`: `touch.menu/select/start/rewind/
+  fast_forward`, `home.add_short`, `home.sheet_play/favorite_add/
+  favorite_remove/cancel`; `SEL`/`INICIO`/`REBOBINAR`/`MENÚ`/`AV. RÁPIDO`
+  are drawn from the catalog, not hardcoded.
+- Verified by `pwa_smoke` (32/32: default `es_MX`, html lang), `touch_home`
+  (fresh profile with browser `en-US` still starts in `es_MX`), and
+  `phone_controls` (phone starts `es_MX`).
+
+### Android-style Home on the phone (`touch_home.mjs` 33/33, `phone_controls.mjs`)
+
+- Top bar: `Mimi | Buscar | Agregar | Ajustes` in one 56 px row (font 11 with
+  22 px padding at 387 px wide; 10/20 at 336 px); all buttons >=48 px and
+  non-overlapping. No footer ADD GAMES row (the header Agregar opens the
+  picker; empty library still shows the full-width empty CTA).
+- Bottom navigation bar: `Sistemas / Recientes / Favoritos`, three 56 px tabs
+  (125 px wide at 411 px) inside the safe area; tabs sit at y=858 in the
+  411x914 test viewport / bottom of the 411x817 standalone window. Old header
+  tab row and hint label are removed from Home.
+- `Sistemas` tab: all available systems are a 2x2 grid of large chips with
+  counts (`GB 32`, `GBA 39`, `NES`, `SNES`) on portrait and a single 4-chip
+  row on landscape; tapping a chip selects it (selected chip keeps its
+  highlight; no second tap needed to focus games).
+- Game grid: scrollable cover tiles in both orientations (portrait 3 cols
+  122x163 at 411 px; landscape 5 cols with centered tile widths). Touch drag
+  + fling with inertia (phone: one fling moved 371 px and settled; desktop
+  `touch_home`: 0 -> 342 px). Single tap launches any tile immediately
+  (no select-then-tap); tested launching an unselected scrolled tile on the
+  phone into Gambatte. Horizontal swipe changes tabs (phone SYSTEMS ->
+  RECIENTES -> back, and Android back returns to Sistemas). Long press
+  (>=550 ms) opens a bottom `MimiModal` sheet with `Jugar / Añadir o quitar
+  de favoritos / Cancelar` (52 px buttons, ~280 px tall at bottom, outside tap
+  or Android back closes only the sheet). Favorites state persists.
+- Android back guard: Home reports `has_back_action()` for modals or non-
+  SYSTEMS tabs; verified with `adb shell input keyevent 4`: tab 1 -> 0 stays
+  in the app, sheet open -> closes sheet only; SYSTEMS root drops the guard.
+- Empty-state text in Spanish now wraps correctly (4 lines, measured 64 px;
+  previously `max_lines_visible=0` hid it), empty FAVORITES shows its hint.
+- Phone screenshots: `build/screenshots/phone/controls_home.png`,
+  `controls_home_systems.png`, `controls_home_scrolled.png`,
+  `controls_favorite_sheet.png`; desktop `build/screenshots/responsive/
+  portrait_home_android*.png`, `portrait_home_favorite_sheet.png`.
+
+### Audio/video sync: root cause and fix
+
+- **Measured root cause:** on the moto g34 Chrome reports
+  `AudioContext.baseLatency ≈ 0.080 s` and, once audio is actually playing,
+  `AudioContext.outputLatency ≈ 0.192 s` (192 ms) regardless of
+  `latencyHint` (`interactive/balanced/playback/0.02`) or sampleRate
+  (44.1/48/24 kHz; tested with silent oscillators). That latency is the
+  device/Chrome audio path. The previous bridge scheduled PCM a fixed 140 ms
+  ahead on top of it, so sound trailed the picture by ~300-330 ms.
+- **New scheduler (`web/mimi_bridge.js`):** adaptive low lookahead
+  (`base = clamp(max(12 ms, 36 ms - outputLatency), 12..80 ms) + boost`;
+  coarse pointers start with a 15 ms boost, every real underrun adds 15 ms up
+  to 95 ms and is kept for the session; backlog trim at pipeline excess;
+  gentle playback-rate drift correction ±2%). Audio chunks arriving while
+  paused/fast-forward/rewinding are ignored. Metrics exposed in snapshots:
+  `audio_ahead_ms` (start of newest chunk), `audio_output_latency_ms`,
+  `audio_pipeline_ms`, `audio_underruns`, `audio_chunks`, `video_delay_ms`.
+- **Video delayed to match:** worker frames enter a bounded `frameQueue` with
+  `dueAt = arrival + max(0, min(320, audioPipelineMs - 20 ms display
+  allowance))`; `getFrameMeta/takeFrameBuffer` release only due frames.
+  Fast-forward/rewind flush the queue immediately. On devices with smaller
+  outputLatency the delay shrinks automatically.
+- **Phone measurements (`phone_controls.mjs`, 24 samples over 3 s of
+  Gambatte):** `avgAheadMs=52.6`, `maxAheadMs=96`,
+  `avgOutputLatencyMs=192`, `avgPipelineMs=244.6`,
+  `avgVideoDelayMs=224.6`, residual `pipeline - videoDelay = 20 ms`
+  (≈ one display frame), audio drops `0`, underruns after warm-up `+0`
+  (2 during initial buffering). The transport test also held fast-forward,
+  rewind and rotation on the same session.
+- **Desktop headless (`transport_flow.mjs`):** outputLatency 42 ms,
+  average lead 43-59 ms (old policy 70-160 ms), pipeline 85-101 ms, video
+  delay ≈ pipeline-20 ms (65-81 ms), drops 0, underruns 0-1.
+- Phone audio limitation: A/V are aligned within the 20 ms allowance, but
+  touch-to-visible/audible response still includes the 192 ms device output
+  path on this model; a shorter hardware path would need a native wrapper or
+  a different device.
+
+### Hold-to-rewind and hold-to-fast-forward transport
+
+- `TouchLayout` adds `rewind`, `pause` (MENU), `fast_forward` to every
+  system in a top dock: portrait order Rebobinar | Menú | Avance rápido
+  (123x52 each at 411 px, centered; SNES/GBA shoulders move to a separate
+  row 12 px below), landscape order centered between shoulders (100x48 at
+  817x327) or a second row on narrow safe widths. Labels shrink to fit
+  (`REBOBINAR`, `MENÚ`, `AV. RÁPIDO`, `SEL`, `INICIO`). Measured minimum gap
+  from transport to D-pad/face: 37 px portrait, 130 px landscape (phone);
+  all controls >=44/48 px, no overlaps, inside the window.
+- Hold **Avance rápido**: 4x emulation while held, audio cleared; phone
+  measured ~244-250 emulated fps; release returns to 1x. Hold **Rebobinar**:
+  after a 180 ms accidental-tap guard, the worker restores keyframes
+  backwards every ~70 ms (one frame rendered per restore so the screen
+  visibly scrubs), timeline continues to update; release trims newer
+  keyframes, clears audio and resumes forward (phone test: 595 -> 544
+  frames mid-hold, entries 20 -> 14 trimmed, 394 -> 437 resumed frames).
+  Short quick taps (<180 ms) do nothing. Opening pause/background/focus loss
+  cancels held transport.
+- Player transport test `transport_flow.mjs` 24/24 (desktop) and
+  `phone_controls.mjs` 38/38 (portrait + landscape + Android back).
+
+### GitHub Pages, public repo, licenses and corresponding source
+
+- GitHub repo `Tsintsuni/Mimi-Nano` is public. Site:
+  `https://tsintsuni.github.io/Mimi-Nano/` (orphan `gh-pages`, one commit
+  per deploy, `.nojekyll`). Only `build/web` is published; `deploy_pages.ps1`
+  verifies 0 ROM/archive/test/log files and all four core modules present.
+- `LICENSE` GPL-2.0; `THIRD_PARTY_NOTICES.md`; `web/licenses/` with
+  GPL-2.0 (Nestopia), GPL-2.0 (Gambatte), Snes9x, MPL-2.0 (mGBA),
+  Godot-COPYRIGHT, PressStart2P-OFL and libretro.h license; `web/licenses.html`
+  is a public Spanish/English license page. `post_export.mjs` copies and
+  precaches them; Settings -> Acerca de / licencias already lists license
+  summaries.
+- Each deploy runs `scripts/make_source_bundle.sh` (WSL) to archive the
+  committed repo plus the four pinned/patched core source trees
+  (`mimi-nano-source-<short>.tar.gz`, ~20 MB, no `.git`, ROMs or compiled
+  cores) and publishes it at `/source/` with `version.json` (commit, short,
+  source path). `scripts/deploy_pages.ps1` refuses dirty trees.
+- Live Pages probe (desktop Edge, `pages_smoke` 11/11): html/manifest
+  es-MX, SW scope `https://tsintsuni.github.io/Mimi-Nano/`, cache
+  `Mimi Nano-sw-cache-1798515967|2474788` (35 precache entries, subpath
+  URLs for engine and all cores), `licenses.html` + `licenses/GPL-2.0.txt`
+  200, source archive 20,911,541 bytes 200, `version.json` matches deployed
+  commit, offline reload renders Home from SW cache, 0 console errors.
+- Phone install: opened `https://tsintsuni.github.io/Mimi-Nano/?mimi_test=1`
+  in Chrome, tapped Home's INSTALAR APLICACIÓN (install CTA) -> Android
+  "Instalar aplicación" dialog -> Instalar. New WebAPK
+  `org.chromium.webapk.a51174e7cb6ba3df4_v2` (firstInstallTime
+  2026-12-28 21:48:49), orange icon. Old tunnel WebAPKs
+  `org.chromium.webapk.ae2d71fe349506625_v2` and
+  `org.chromium.webapk.a53530f70f21586cc_v2` were uninstalled (unrelated
+  `org.chromium.webapk.ae69aa23a06b303d6_v2` left untouched).
+- Real library re-imported on the Pages origin through DocumentsUI
+  (`MIMI_PHONE_URL=https://tsintsuni.github.io/Mimi-Nano`, 103 zips staged in
+  `/sdcard/Download/MimiNano/roms/<Folder>/`): 103/103 (NES 10, SNES 22,
+  Game Boy 32 = 21 GB + 11 GBC, GBA 39), 0 import errors. Import helper now
+  deduplicates uiautomator duplicate rows, settles the folder-open animation,
+  retries vanished rows, and falls back to DocumentsUI search (literal
+  substring query from the longest filename phrase) when scrolling flakes;
+  `MIMI_IMPORT_SINGLE=0/1` can force batch/single modes.

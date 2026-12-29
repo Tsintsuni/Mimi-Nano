@@ -536,3 +536,49 @@ hex), name, title, ext, system, size, addedAt, data: ArrayBuffer}`) and `meta`
   icon, verifies standalone/icon/library/rotation, then cuts the network
   (airplane mode) and cold-starts the installed app from the icon again to
   play offline.
+
+## Follow-up 35 - touch Home, audio/video sync, hold transport, Pages + licenses
+
+- **Default locale:** `Locale.FALLBACK_LOCALE = "es_MX"`; `_resolve_initial()`
+  only honors `MIMI_LOCALE`, saved `Config.locale`, then defaults to `es_MX`
+  (never OS English). `post_export.mjs` patches `<html lang="es-MX">` and
+  `manifest.lang = "es-MX"`.
+- **Home:** `HomeLayout.compute_geometry` uses a single 56 px (48 compact)
+  top bar, a bottom nav bar (`nav`), message band above it and optional
+  install button; `geom.grid` is portrait 3 columns / landscape 5-6 columns.
+  `Home._scroll_offset/_scroll_velocity` drive a virtualized grid
+  (`_render_grid`), `InputEventScreenDrag` flings it with inertia, a
+  horizontal swipe changes tabs, single tap launches any tile, a >=550 ms
+  hold opens the `MimiModal` bottom sheet (Jugar / Favorito / Cancelar).
+  `Home.request_back()` closes the sheet/search, returns to Sistemas or drops
+  focus; `has_back_action()` keeps the browser back guard on only for modals
+  and non-SYSTEMS tabs. `HomeLayout` hides the old hint/footer rows and keeps
+  `AddButton` in the top bar.
+- **Transport:** `TouchLayout` adds `rewind`, `pause`, `fast_forward` to
+  every system layout; labels use `label_key` resolved through `Locale` in
+  `TouchGamepad._draw()` (font shrinks down to 8 px to fit). Portrait
+  transport row sits above an optional separate L/R row; landscape places it
+  between shoulders or on a second row. `TouchGamepad` emits
+  `transport_pressed/released`; `Player` gates hold FF (4x, muted) and hold
+  rewind (worker `rewind_start`/`rewind_stop`; `stepRewind()` restores
+  backwards every 70 ms after a 180 ms tap guard, runs one frame per restore
+  for the visible picture, clears audio; stop truncates newer entries).
+- **A/V sync:** `web/mimi_bridge.js` `scheduleWebAudio` computes
+  `audioAheadMs` as chunk start lead, `audioOutputLatencyMs`,
+  `audioPipelineMs`, and sets `audioSyncDelayMs = max(0, min(320,
+  pipeline - 20))`; worker frame messages enter `frameQueue` with
+  `dueAt = now + audioSyncDelayMs` and `getFrameMeta/takeFrameBuffer` promote
+  due frames. Fast-forward/rewind/pause flush the queue immediately; audio
+  messages received while paused/FF/rewinding are ignored. `mimi_worker.js`
+  handles `rewind_start`/`rewind_stop` and `stepRewind`, while the bridge
+  tracks `rewindHeld` for snapshots. Adaptive lead: `base = clamp(max(12ms,
+  36ms - outputLatency), ...) + boost` (coarse-pointer initial boost 15 ms,
+  +15 ms per real underrun, max 95 ms), drift correction ±2%, backlog trim.
+- **Licenses / deployment:** `LICENSE` GPL-2.0, `THIRD_PARTY_NOTICES.md`,
+  `web/licenses/*.txt` + `web/licenses.html` copied and precached by
+  `post_export.mjs`; `scripts/deploy_pages.ps1` requires a clean tree, runs
+  `export_web.ps1`, builds `/source/mimi-nano-source-<short>.tar.gz` via
+  `scripts/make_source_bundle.sh` (committed tree + pinned core trees),
+  writes `version.json`/`.nojekyll`, checks 0 forbidden files, pushes main and
+  force-pushes only `build/web` to orphan `gh-pages`. Live site:
+  `https://tsintsuni.github.io/Mimi-Nano/`.

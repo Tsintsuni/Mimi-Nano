@@ -1,16 +1,21 @@
 # Mimi Nano - Third-Party Components and Licenses
 
-All third-party code/binaries are kept outside the repository except for the
+All third-party code/binaries stay outside the repository except for the
 small files listed under "Vendored in this repository". Core sources are
 cloned and built in WSL only (`~/mimi-nano-build`); the compiled modules in
-`build/cores/` are gitignored and not distributed with the source tree.
+`build/cores/` are gitignored and are not committed. They are, however,
+distributed as part of the public PWA at `https://tsintsuni.github.io/Mimi-Nano/`
+(and built locally for testing).
 
-**License note (not legal advice):** Nestopia and Gambatte are GPL-2.0 and
-Snes9x uses the Snes9x license; mGBA is MPL-2.0. A build that includes these
-core modules is a combined distribution. Local personal use and local test
-servers are fine. Before publishing a public hosted build or distributing
-binaries, review the GPL/MPL/Snes9x terms yourself (including source offer
-obligations for the GPL cores and their patches).
+**License compliance (not legal advice):** Mimi Nano is distributed under
+GPL-2.0 (`LICENSE`). Nestopia and Gambatte are GPL-2.0; Snes9x uses the Snes9x
+license; mGBA is MPL-2.0 (compatible with GPL-2.0 under MPL-2.0 section 3.3).
+Every deployed build publishes `licenses.html` + full texts under
+`/licenses/` and the exact corresponding source (this repository at the
+deployed commit plus the four pinned/patched core source trees, with no ROMs
+or compiled cores) under `/source/mimi-nano-source-<short>.tar.gz`; see
+`THIRD_PARTY_NOTICES.md`. `scripts/deploy_pages.ps1` builds and publishes
+those files; `scripts/make_source_bundle.sh` creates the archive.
 
 ## Core emulators (built from pinned commits, not committed)
 

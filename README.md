@@ -21,18 +21,31 @@ Zipped (`.zip`) single-ROM imports work too. All ROM data stays on the device
 
 - Responsive touch-first UI that fills the phone window in portrait and
   landscape (CSS-pixel logical canvas, safe-area insets, Press Start 2P,
-  orange Picotron palette, >= 48 CSS px primary targets), English and Mexican
-  Spanish (`es_MX`) live switching. Portrait Home shows a 3-wide system
-  window + paged 3-column cover grid; landscape Home shows the systems row +
-  horizontal game rail; the player switches between a portrait touch deck
-  below the video and a landscape overlay gamepad.
+  orange Picotron palette, >= 48 CSS px primary targets). Mexican Spanish
+  (`es_MX`) is the default UI language; English is one tap away in Settings.
+- Android-style touch Home: one compact top bar (Buscar / Agregar / Ajustes),
+  bottom navigation tabs (Sistemas / Recientes / Favoritos), a 2x2 system
+  chip grid, and a continuously scrollable cover grid with fling/inertia.
+  Single tap any game tile to launch it directly; drag vertically to browse;
+  swipe horizontally to change tabs; hold a tile for a bottom action sheet
+  (Jugar / Añadir o quitar de favoritos / Cancelar). Android/browser back
+  closes the sheet/search or returns to Sistemas without leaving the app.
 - Orange checkerboard PWA icon (`icon.svg`) rasterized by
   `scripts/make_icons.py` into the manifest icon set (144/192/512 + maskable)
   and installed as a standalone WebAPK on Android (orientation `any`,
   orange theme/status bar).
-- Per-system on-screen gamepad (multi-touch, D-pad sliding, haptics, MENU
-  pause, opacity/scale/safe-area aware, auto/on/off) plus keyboard and
-  gamepad support with per-core remapping.
+- Per-system on-screen gamepad (multi-touch, D-pad sliding, haptics,
+  opacity/scale/safe-area aware, auto/on/off) with a separated top transport
+  dock: hold **Rebobinar** to scrub backwards continuously through captured
+  keyframes (release resumes from that point), tap **Menú** for pause, hold
+  **Avance rápido** for 4x speed (audio muted). Buttons sit >=36 px away from
+  D-pad/face controls; short accidental taps are ignored. Keyboard and gamepad
+  support with per-core remapping.
+- Audio/video sync: PCM chunks are scheduled with a small adaptive lookahead
+  (`interactive` AudioContext) and, when the device reports a deep output
+  latency (moto g34: ~192 ms), the matching game frames are held so picture
+  and sound reach the user together instead of letting audio trail by
+  150-300 ms. Underruns self-heal with a small adaptive cushion.
 - Home tabs SYSTEMS / RECENT / FAVORITES, add games via the Android file
   picker (multiple files and ZIPs), manage/delete games, storage usage.
 - Per-game SRAM, 4 save-state slots with thumbnails, rewind carousel with
@@ -56,6 +69,30 @@ powershell -ExecutionPolicy Bypass -File scripts/export_web.ps1
 node scripts/serve.mjs 8060 build/web
 # open http://localhost:8060/  (?mimi_debug=1 = developer overlay)
 ```
+
+## Install from GitHub Pages (public repository + public PWA)
+
+The repository is public and its static PWA is published at:
+
+**https://tsintsuni.github.io/Mimi-Nano/**
+
+`scripts/deploy_pages.ps1` runs the web export, builds the corresponding-source
+archive (repo source + the four pinned/patched core trees), verifies that
+`build/web` contains no ROMs/archives/tests, and force-pushes only the static
+site to an orphan `gh-pages` branch (one deploy commit, `.nojekyll`,
+`licenses/`, `licenses.html`, `version.json`, `source/`). The app itself never
+uploads or serves ROMs. Install from Chrome on Android (Home's INSTALAR
+APLICACIÓN button or Chrome menu → Instalar aplicación), then import ROMs
+once on that HTTPS origin; later updates keep the IndexedDB library.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\deploy_pages.ps1
+```
+
+Licensing: Mimi Nano is GPL-2.0 (`LICENSE`); third-party notices and license
+texts are in `THIRD_PARTY_NOTICES.md` and `/licenses/` on the site, and the
+exact corresponding source for each deployed build is in `/source/` (also
+referenced from `version.json`).
 
 ## Install on an Android phone (dev server over USB)
 
@@ -91,9 +128,10 @@ powershell -ExecutionPolicy Bypass -File scripts\test_all.ps1 -Phone   # needs a
 # real-phone suites (see docs/android-test.md):
 #   phone_matrix.mjs (fixtures, 30 s perf), phone_responsive.mjs (portrait/
 #   landscape/rotation), phone_shader.mjs (landscape or MIMI_PHONE_ORIENTATION),
-#   phone_import_roms.mjs (D:\ROM library through the picker),
-#   phone_roms.mjs (boot every imported title), phone_installed.mjs
-#   (installed WebAPK from the home-screen icon + airplane-mode offline)
+#   phone_controls.mjs (new Android Home gestures, audio sync metrics,
+#   hold-to-rewind/fast-forward on real touch), phone_import_roms.mjs
+#   (D:\ROM library through the picker), phone_roms.mjs (boot every imported
+#   title), phone_installed.mjs (WebAPK from the home-screen icon + offline)
 ```
 
 Individual suites and fixture notes are in `docs/build.md` and
@@ -125,7 +163,15 @@ Individual suites and fixture notes are in `docs/build.md` and
   whole screen).
 - Build scripts assume the development machine paths listed in `AGENTS.md`
   (Godot at `E:\Godot`, Emscripten in WSL Ubuntu).
-- **Licenses:** Nestopia and Gambatte are GPL-2.0, Snes9x uses the Snes9x
-  license and mGBA is MPL-2.0. Local personal use and local test servers are
-  fine; review `docs/third_party.md` before distributing a hosted build or
-  binaries.
+- **Licenses:** Mimi Nano is distributed under GPL-2.0. Nestopia and
+  Gambatte are GPL-2.0, Snes9x uses the Snes9x license and mGBA is MPL-2.0;
+  all notices/texts ship in `THIRD_PARTY_NOTICES.md` and `/licenses/`, and
+  the corresponding source archive of each Pages deployment is served from
+  `/source/` (see `docs/third_party.md`). No ROMs, BIOS, saves or compiled
+  cores are committed to the repository.
+- **Android audio latency:** Chrome on the moto g34 reports
+  `AudioContext.outputLatency` ≈ 192 ms for active output (device/hardware
+  path, independent of `latencyHint`). The frontend cannot make sound leave
+  the speaker sooner; it delays the matching video frames by the measured
+  pipeline minus one display allowance so gameplay and sound stay in sync.
+  On devices with lower output latency the video delay shrinks automatically.

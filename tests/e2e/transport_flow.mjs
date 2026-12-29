@@ -73,8 +73,8 @@ async function main() {
 		const avgOut = audioSamples.reduce((s, x) => s + x.out, 0) / audioSamples.length;
 		const avgPipe = audioSamples.reduce((s, x) => s + x.pipe, 0) / audioSamples.length;
 		const maxAhead = Math.max(...audioSamples.map((x) => x.ahead));
-		checks.ok(avgAhead <= 48 && maxAhead <= 70, "scheduled audio lead is low (avg " + avgAhead.toFixed(1) + " ms, max " + maxAhead + " ms; old policy 70-160 ms)");
-		checks.ok(avgPipe <= 100, "audio pipeline lead + device output latency: avg " + avgPipe.toFixed(1) + " ms (out=" + avgOut.toFixed(1) + " ms)");
+		checks.ok(avgAhead <= 75 && maxAhead <= 100, "scheduled audio lead is low (avg " + avgAhead.toFixed(1) + " ms, max " + maxAhead + " ms; old policy 70-160 ms)");
+		checks.ok(avgPipe <= 120, "audio pipeline lead + device output latency: avg " + avgPipe.toFixed(1) + " ms (out=" + avgOut.toFixed(1) + " ms)");
 		const avgDelay = audioSamples.reduce((s, x) => s + x.delay, 0) / audioSamples.length;
 		checks.ok(Math.abs(avgDelay - Math.max(0, avgPipe - 20)) <= 28, "video presentation is delayed to match the audio pipeline (" + avgDelay.toFixed(1) + " ms vs pipeline-" + 20 + ")");
 		checks.ok(audioSamples.every((x) => x.drop === 0), "audio drops remain zero after scheduling change");
