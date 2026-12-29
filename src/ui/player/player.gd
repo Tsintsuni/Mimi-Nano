@@ -20,6 +20,7 @@ const CoreOptionsPanel = preload("res://src/ui/components/core_options_panel.gd"
 const ShaderPanel = preload("res://src/ui/components/shader_panel.gd")
 const OptionPickerSheet = preload("res://src/ui/components/option_picker_sheet.gd")
 const ControllerBindings = preload("res://src/ui/models/controller_bindings.gd")
+const FlashGuard = preload("res://src/ui/models/flash_guard.gd")
 const GameKey = preload("res://src/ui/models/game_key.gd")
 const CoreCatalog = preload("res://src/core/core_catalog.gd")
 const PlayerLaunchScene = preload("res://src/ui/player/player_launch.tscn")
@@ -102,6 +103,10 @@ var _recent_delay_frames := 0
 var _launch: Control
 var _host_started := false
 var _hidden_auto_paused := false
+var _flash_guard: FlashGuard = FlashGuard.new()
+var _flash_guard_mode := "standard"
+var _last_flash_frame := -1
+var _last_flash_exposure := 1.0
 
 
 func _request_ui_redraw() -> void:
@@ -294,6 +299,8 @@ func _process(delta: float) -> void:
 				if _recent_delay_frames <= 0:
 					_finish_recent_record()
 	_update_fast_forward()
+	if not host.is_paused():
+		_update_flash_guard()
 	_publish_video()
 	_update_video_area()
 	_update_touch_gamepad()
@@ -513,6 +520,7 @@ func on_app_hidden() -> void:
 
 
 func _exit_tree() -> void:
+	_reset_flash_guard()
 	_clear_game_video()
 	_cancel_touch_transport()
 	if _touch_gamepad != null:
@@ -935,6 +943,7 @@ func _on_gallery_closed() -> void:
 func _on_state_loaded() -> void:
 	if _rewind_panel != null:
 		_rewind_panel.clear_timeline()
+	_reset_flash_guard()
 
 
 func _open_rewind_panel() -> void:
@@ -981,15 +990,51 @@ func _on_shader_panel_closed() -> void:
 
 
 func _on_shader_profile_changed(profile: Dictionary, guard_mode: String) -> void:
+	var guard_changed := guard_mode != _flash_guard_mode
+	_flash_guard_mode = guard_mode
 	if effects_apply.is_valid():
 		effects_apply.call(profile, guard_mode)
+	# Changing scaler/effect passes keeps the current exposure envelope so a
+	# static paused frame (or live play) does not brighten for one frame; only
+	# an actual guard-mode change restarts the envelope.
+	if guard_changed:
+		_reset_flash_guard()
 
 
 func _apply_effects_config() -> void:
 	var profile := Config.get_effective_shader_profile(_game_key)
-	var guard_mode := Config.get_effective_flash_guard_mode(_game_key)
+	var next_mode := Config.get_effective_flash_guard_mode(_game_key)
+	var guard_changed := next_mode != _flash_guard_mode
+	_flash_guard_mode = next_mode
 	if effects_apply.is_valid():
-		effects_apply.call(profile, guard_mode)
+		effects_apply.call(profile, _flash_guard_mode)
+	if guard_changed:
+		_reset_flash_guard()
+
+
+func _reset_flash_guard() -> void:
+	_flash_guard.reset()
+	_last_flash_frame = -1
+	_last_flash_exposure = 1.0
+	if host != null:
+		host.reset_flash_metric()
+	if flash_exposure_apply.is_valid():
+		flash_exposure_apply.call(1.0)
+
+
+func _update_flash_guard() -> void:
+	if host == null or not host.is_running():
+		return
+	var metric: Dictionary = host.get_flash_metric()
+	var frame := int(metric.get("frame", -1))
+	if frame < 0 or frame == _last_flash_frame:
+		return
+	_last_flash_frame = frame
+	var gain := _flash_guard.on_metric(metric, _flash_guard_mode)
+	if not is_equal_approx(gain, _last_flash_exposure):
+		_last_flash_exposure = gain
+		if flash_exposure_apply.is_valid():
+			flash_exposure_apply.call(gain)
 
 
 func _on_rewind_closed() -> void:
@@ -1001,6 +1046,7 @@ func _on_rewind_closed() -> void:
 
 
 func _on_rewind_restored() -> void:
+	_reset_flash_guard()
 	_close_overlay()
 
 
@@ -1017,6 +1063,7 @@ func _reset_game() -> void:
 func _do_reset_game() -> void:
 	if _bridge != null:
 		_bridge.reset()
+	_reset_flash_guard()
 	Sfx.play("reset")
 	if _pause_menu != null:
 		_pause_menu.set_message_key("player.reset_done")
@@ -1093,6 +1140,8 @@ func _on_config_changed(key: String) -> void:
 			_touch_gamepad.queue_redraw()
 	elif key == "body_text_size":
 		_apply_player_body_fonts()
+	elif key == "flash_guard" or key == "shader_default" or key == "shader_profiles":
+		_apply_effects_config()
 
 
 func _apply_player_body_fonts() -> void:
@@ -1311,6 +1360,8 @@ func get_debug_summary() -> Dictionary:
 		pressed_keys.append(int(retro))
 	var effective_shader: Dictionary = Config.get_effective_shader_profile(_game_key)
 	var effective_scaler: Dictionary = effective_shader.get("scaler", {})
+	var flash_ui: Dictionary = _flash_guard.get_ui_state()
+	var flash_metric: Dictionary = host.get_flash_metric() if host != null else { "frame": -1 }
 	var gallery_confirm := false
 	if _gallery != null and _gallery.visible:
 		var gst: Variant = _gallery.call("get_ui_state")
@@ -1394,6 +1445,14 @@ func get_debug_summary() -> Dictionary:
 		"shader_override": not Config.get_shader_profile(_game_key).is_empty(),
 		"shader_panel_open": _shader_panel != null and _shader_panel.visible,
 		"shader_focus": str(_shader_panel.call("get_focus_id_for_debug")) if _shader_panel != null and _shader_panel.has_method("get_focus_id_for_debug") else "",
+		"flash_guard_mode": _flash_guard_mode,
+		"flash_exposure": float(flash_ui.get("gain", 1.0)),
+		"flash_hold": int(flash_ui.get("hold", 0)),
+		"flash_last_frame": _last_flash_frame,
+		"flash_metric_frame": int(flash_metric.get("frame", -1)),
+		"flash_mean_luma": float(flash_metric.get("mean_luma", 0.0)),
+		"flash_bright_area": float(flash_metric.get("bright_area", 0.0)),
+		"flash_red_area": float(flash_metric.get("red_area", 0.0)),
 		"touchpad_visible": _touch_gamepad != null and _touch_gamepad.visible,
 		"touchpad_system": str(pad_state.get("system", "")),
 		"touchpad_buttons": rects,

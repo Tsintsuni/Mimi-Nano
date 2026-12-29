@@ -146,7 +146,7 @@ async function main() {
 		const seen = new Set();
 		let prevFocus = (await snapshot(page)).ui.focus_id;
 		seen.add(prevFocus);
-		for (let i = 0; i < 16; i++) {
+		for (let i = 0; i < 18; i++) {
 			await page.keyboard.press("ArrowDown");
 			await sleep(90);
 			const s = await waitForSnapshot(page, (x) => x.ui.focus_id !== prevFocus, 2500, "focus moved down").catch(() => null);
@@ -159,12 +159,12 @@ async function main() {
 				if (row.y < sc.y - 1 || row.y + row.h > sc.y + sc.h + 1) { reachOk = false; hiddenRow = prevFocus; }
 			}
 		}
-		checks.ok(reachOk && seen.size >= 14, "all Settings rows are reachable by D-pad and scrolled into view" + (hiddenRow ? " (hidden " + hiddenRow + ")" : "") + " seen=" + seen.size);
+		checks.ok(reachOk && seen.size >= 18, "all Settings rows are reachable by D-pad and scrolled into view" + (hiddenRow ? " (hidden " + hiddenRow + ")" : "") + " seen=" + seen.size);
 		await page.screenshot({ path: path.join(SHOTS, "portrait_settings.png") });
-		// Focus is near the end; go back to language, then 9 rows down to CONTROLLER MAPPING.
+		// Focus is near the end; go back to language, then 10 rows down to CONTROLLER MAPPING.
 		await press(page, Array(20).fill("ArrowUp"), 40);
 		await waitForSnapshot(page, (s) => s.ui.focus_id === "language", 5000, "focus back to language");
-		for (let i = 0; i < 9; i++) {
+		for (let i = 0; i < 10; i++) {
 			const before = (await snapshot(page)).ui.focus_id;
 			await page.keyboard.press("ArrowDown");
 			await sleep(60);

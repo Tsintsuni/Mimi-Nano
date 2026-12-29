@@ -58,6 +58,11 @@ Run-Suite "headless run_tests.gd" {
 Run-Suite "node make_gb_rom.mjs" {
 	& node tests/web/node/make_gb_rom.mjs
 }
+Run-Suite "node flash_metric.mjs" {
+	$out = & node tests/web/node/flash_metric.mjs 2>&1 | ForEach-Object { "$_" }
+	$out | Where-Object { $_ -match '^(PASS|FAIL) flash_metric|^  FAIL' } | ForEach-Object { Write-Host $_ }
+	if (-not ($out | Where-Object { $_ -match '^PASS flash_metric' })) { $global:LASTEXITCODE = 1 }
+}
 $romDir = Join-Path $root "build\test_roms"
 $roms = @("snes_test.sfc", "nes_test.nes", "gba_test.gba")
 $allPresent = $true
@@ -81,6 +86,8 @@ if (-not $SkipE2E) {
 		"tests/e2e/stress.mjs",
 		"tests/e2e/media_settings.mjs",
 		"tests/e2e/settings_touch.mjs",
+		"tests/e2e/flash_guard.mjs",
+		"tests/e2e/save_backup.mjs",
 		"tests/e2e/responsive_flow.mjs",
 		"tests/e2e/touch_home.mjs",
 		"tests/e2e/transport_flow.mjs"

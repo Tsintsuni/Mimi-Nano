@@ -86,6 +86,7 @@ var _frame_width: int = 0
 var _frame_height: int = 0
 var _frames_presented: int = 0
 var _last_frame_serial: int = 0
+var _flash_metric: Dictionary = {"frame": -1, "mean_luma": 0.0, "bright_area": 0.0, "red_area": 0.0}
 
 var _messages: PackedStringArray = PackedStringArray()
 var _logs: PackedStringArray = PackedStringArray()
@@ -259,6 +260,7 @@ func _reset_session_fields() -> void:
 	_frame_height = 0
 	_frames_presented = 0
 	_last_frame_serial = 0
+	_flash_metric = {"frame": -1, "mean_luma": 0.0, "bright_area": 0.0, "red_area": 0.0}
 	_messages = PackedStringArray()
 	_logs = PackedStringArray()
 	_rewind_entries = []
@@ -303,6 +305,7 @@ func stop_session() -> void:
 	_texture_size = Vector2i.ZERO
 	_frame_width = 0
 	_frame_height = 0
+	_flash_metric = {"frame": -1, "mean_luma": 0.0, "bright_area": 0.0, "red_area": 0.0}
 
 
 func is_running() -> bool:
@@ -419,6 +422,17 @@ func poll_video() -> Texture2D:
 	_frame_height = h
 	_frames_presented += 1
 	_last_frame_serial = int(meta.get("serial", 0))
+	var flash: Variant = meta.get("flash", null)
+	if flash is Dictionary:
+		var f: Dictionary = flash
+		var frame_no := int(f.get("frame", -1))
+		if frame_no >= 0:
+			_flash_metric = {
+				"frame": frame_no,
+				"mean_luma": clampf(float(f.get("mean_luma", 0.0)), 0.0, 1.0),
+				"bright_area": clampf(float(f.get("bright_area", 0.0)), 0.0, 1.0),
+				"red_area": clampf(float(f.get("red_area", 0.0)), 0.0, 1.0),
+			}
 	return _texture
 
 
@@ -707,11 +721,13 @@ func drain_rumble_events() -> Array:
 
 
 func get_flash_metric() -> Dictionary:
-	return {"frame": -1}
+	return _flash_metric.duplicate()
 
 
 func reset_flash_metric() -> void:
-	pass
+	_flash_metric = {"frame": -1, "mean_luma": 0.0, "bright_area": 0.0, "red_area": 0.0}
+	if _session_live:
+		_send_command({"type": "flash_reset"})
 
 
 func apply_cheats(_codes: PackedStringArray) -> void:

@@ -47,9 +47,10 @@ for (const name of runtimeFiles) {
 	if (!fs.existsSync(src)) fail("missing runtime source web/" + name);
 	copyFile(src, path.join(webDir, name));
 }
-for (const name of ["mimi_worker.js"]) {
+for (const name of ["mimi_worker.js", "flash_metric.js"]) {
 	const src = path.join(webSrc, name);
-	if (fs.existsSync(src)) copyFile(src, path.join(webDir, name));
+	if (!fs.existsSync(src)) fail("missing runtime source web/" + name);
+	copyFile(src, path.join(webDir, name));
 }
 if (fs.existsSync(path.join(webSrc, "icons"))) {
 	for (const name of fs.readdirSync(path.join(webSrc, "icons"))) {
@@ -213,6 +214,7 @@ for (const f of [...optSet]) {
 // Runtime files loaded at startup are small and needed offline: precache them.
 for (const f of runtimeFiles) precacheSet.add(f);
 if (fs.existsSync(path.join(webDir, "mimi_worker.js"))) precacheSet.add("mimi_worker.js");
+if (fs.existsSync(path.join(webDir, "flash_metric.js"))) precacheSet.add("flash_metric.js");
 if (fs.existsSync(path.join(webDir, "offline.html"))) precacheSet.add("offline.html");
 if (fs.existsSync(path.join(webDir, "licenses.html"))) precacheSet.add("licenses.html");
 for (const f of [...precacheSet, ...optSet]) {

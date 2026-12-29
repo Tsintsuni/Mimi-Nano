@@ -19,6 +19,8 @@ const TextFit = preload("res://src/ui/models/text_fit.gd")
 const FlashGuard = preload("res://src/ui/models/flash_guard.gd")
 const KeyboardModel = preload("res://src/ui/models/keyboard_model.gd")
 const StateStore = preload("res://src/ui/player/state_store.gd")
+const SaveBackup = preload("res://src/ui/models/save_backup.gd")
+const SaveBackupService = preload("res://src/core/save_backup_service.gd")
 const CoreOptionsCache = preload("res://src/core/core_options_cache.gd")
 const TouchLayout = preload("res://src/ui/models/touch_layout.gd")
 const PlayerLayout = preload("res://src/ui/models/player_layout.gd")
@@ -43,6 +45,7 @@ func _ready() -> void:
 	_test_ui_metrics()
 	_test_player_layout()
 	_test_state_store_paths()
+	_test_save_backup_and_flash()
 	_test_touch_layout()
 	_test_touch_gamepad()
 	_test_touch_gesture()
@@ -528,6 +531,91 @@ func _check_layout_rects(system: String, label: String, options: Dictionary, saf
 	return true
 
 
+func _test_save_backup_and_flash() -> void:
+	# ---- Flash Guard model -------------------------------------------------
+	var guard := FlashGuard.new()
+	_check(is_equal_approx(guard.on_metric({ "frame": 1, "mean_luma": 0.10, "bright_area": 0.0, "red_area": 0.0 }, "standard"), 1.0), "FlashGuard baseline frame keeps exposure 1")
+	_check(is_equal_approx(guard.on_metric({ "frame": 1, "mean_luma": 0.10, "bright_area": 0.0, "red_area": 0.0 }, "standard"), 1.0), "FlashGuard duplicate frame keeps exposure")
+	var flash_gain := guard.on_metric({ "frame": 2, "mean_luma": 0.80, "bright_area": 0.30, "red_area": 0.0 }, "standard")
+	_check(flash_gain < 0.5 and guard.get_hold() == 10, "FlashGuard bright-area rise dims exposure and holds")
+	var held_gain := guard.on_metric({ "frame": 3, "mean_luma": 0.80, "bright_area": 0.0, "red_area": 0.0 }, "standard")
+	_check(is_equal_approx(held_gain, flash_gain), "FlashGuard holds exposure after the flash")
+	var off_gain := guard.on_metric({ "frame": 4, "mean_luma": 1.0, "bright_area": 1.0, "red_area": 1.0 }, "off")
+	_check(is_equal_approx(off_gain, 1.0) and is_equal_approx(guard.get_gain(), 1.0), "FlashGuard off resets to exposure 1")
+	guard.reset()
+	guard.on_metric({ "frame": 1, "mean_luma": 0.2, "bright_area": 0.0, "red_area": 0.0 }, "strong")
+	var red_gain := guard.on_metric({ "frame": 2, "mean_luma": 0.2, "bright_area": 0.0, "red_area": 0.2 }, "strong")
+	_check(red_gain < 1.0 and guard.get_hold() == 20, "FlashGuard strong dims saturated red flashes with a longer hold")
+	_check(FlashGuard.sanitize_per_game_mode("inherit") == "inherit" and FlashGuard.sanitize_per_game_mode("bogus") == "inherit", "FlashGuard per-game override sanitizes")
+
+	# ---- Save backup manifest / planning ----------------------------------
+	var id_a := "a".repeat(64)
+	var id_b := "b".repeat(64)
+	var manifest := SaveBackup.build_manifest(1700000000, "1.0", [
+		{
+			"rom_id": id_a, "title": "Alpha", "system": "Game Boy", "core": "gambatte_libretro", "save_size": 8192,
+			"slots": [
+				{ "slot": 0, "time": 100, "playtime": 55, "state_size": 4096, "has_thumb": true, "thumb_size": 300 },
+				{ "slot": 2, "time": 200, "playtime": 66, "state_size": 2048, "has_thumb": false, "thumb_size": 0 },
+			],
+		},
+		{ "rom_id": id_b, "title": "Beta", "system": "NES", "core": "nestopia_libretro", "save_size": 2048, "slots": [] },
+	])
+	_check(not manifest.is_empty(), "SaveBackup manifest builds for valid games")
+	_check(manifest.get("format", "") == "mimi-nano-saves" and int(manifest.get("version", 0)) == 1, "SaveBackup manifest records format/version")
+	var files: Array = SaveBackup.manifest_files(manifest)
+	_check(files.size() == 5, "SaveBackup manifest lists save, state and thumb files (got %d)" % files.size())
+	_check(str((files[0] as Dictionary).get("path", "")) == "saves/%s.srm" % id_a, "SaveBackup save path is canonical")
+	_check(str((files[1] as Dictionary).get("path", "")) == "states/%s/slot0.state" % id_a, "SaveBackup state path is canonical")
+	_check(str((files[2] as Dictionary).get("path", "")) == "states/%s/slot0.png" % id_a, "SaveBackup thumbnail path is canonical")
+	_check(SaveBackup.is_valid_rom_id(id_a) and not SaveBackup.is_valid_rom_id("ABC") and not SaveBackup.is_valid_rom_id("A".repeat(64)), "SaveBackup validates 64-char lowercase SHA-256 ids")
+	var bad_manifest: Dictionary = manifest.duplicate(true)
+	((bad_manifest["games"] as Array)[0] as Dictionary)["rom_id"] = id_b
+	_check(SaveBackup.sanitize_manifest(bad_manifest).is_empty(), "SaveBackup rejects duplicate rom ids")
+	bad_manifest = manifest.duplicate(true)
+	var bad_games: Array = bad_manifest["games"]
+	var bad_game: Dictionary = bad_games[0]
+	var bad_slots: Array = bad_game["slots"]
+	var bad_slot: Dictionary = bad_slots[0]
+	bad_slot["has_thumb"] = true
+	bad_slot["thumb_size"] = 0
+	_check(SaveBackup.sanitize_manifest(bad_manifest).is_empty(), "SaveBackup rejects thumbnails without a size")
+	bad_manifest = manifest.duplicate(true)
+	bad_games = bad_manifest["games"]
+	bad_game = bad_games[0]
+	bad_game["slots"] = []
+	bad_game["save_size"] = 0
+	_check(SaveBackup.sanitize_manifest(bad_manifest).is_empty(), "SaveBackup rejects a game with no save and no states")
+	bad_manifest = manifest.duplicate(true)
+	bad_manifest["version"] = 2
+	_check(SaveBackup.sanitize_manifest(bad_manifest).is_empty(), "SaveBackup rejects unknown format versions")
+	_check(SaveBackup.sanitize_manifest({}).is_empty() and SaveBackup.sanitize_manifest(null).is_empty(), "SaveBackup rejects non-dict/empty manifests")
+	var local_games: Array = [
+		{ "id": id_a, "title": "Alpha Local", "system": "Game Boy", "path": "rom://" + id_a },
+	]
+	var local_state := {
+		id_a: { "save_exists": true, "slots": [true, false, false, false] },
+	}
+	var plan: Dictionary = SaveBackup.build_import_plan(manifest, local_games, local_state)
+	var counts: Dictionary = plan.get("counts", {})
+	_check(int(counts.get("matched_games", 0)) == 1 and int(counts.get("unmatched_games", 0)) == 1, "SaveBackup plan matches installed games and skips missing ones")
+	_check(int(counts.get("replaced_saves", 0)) == 1 and int(counts.get("new_saves", 0)) == 0, "SaveBackup plan reports a replaced battery save")
+	_check(int(counts.get("new_states", 0)) == 1 and int(counts.get("replaced_states", 0)) == 1, "SaveBackup plan reports new and replaced state slots")
+	var matched: Dictionary = (plan.get("matched", []) as Array)[0]
+	_check(str(matched.get("title", "")) == "Alpha Local" and str((matched.get("local_path", ""))) == "rom://" + id_a, "SaveBackup plan uses the local installed game identity")
+	_check(int(((matched.get("slots", []) as Array)[1] as Dictionary).get("slot", -1)) == 2, "SaveBackup plan keeps state slot indices")
+	var merged: Dictionary = SaveBackup.merge_slot_metadata({ "1": { "time": 1, "playtime": 2 }, "0": { "time": 9, "playtime": 9 } }, matched.get("slots", []))
+	_check(int((merged["1"] as Dictionary).get("time", 0)) == 1, "SaveBackup metadata merge keeps untouched slots")
+	_check(int((merged["0"] as Dictionary).get("time", 0)) == 100 and int((merged["2"] as Dictionary).get("playtime", 0)) == 66, "SaveBackup metadata merge imports restored slots")
+	_check(SaveBackup.filename_for_datetime({ "year": 2026, "month": 12, "day": 29, "hour": 7, "minute": 5 }) == "MimiNano-Saves-20261229-0705.zip", "SaveBackup filename uses local date/time")
+	# Off-web services fail safely.
+	var service := SaveBackupService.new()
+	var offline_export: Dictionary = service.export_all([])
+	_check(not bool(offline_export.get("ok", true)) and str(offline_export.get("error", "")) == "web_only", "SaveBackup export fails safely off-web")
+	var offline_pick: Dictionary = service.pick_import()
+	_check(not bool(offline_pick.get("ok", true)) and str(offline_pick.get("error", "")) == "web_only", "SaveBackup import picker fails safely off-web")
+
+
 func _test_touch_layout() -> void:
 	var systems := ["NES", "Game Boy", "SNES", "Game Boy Advance"]
 	var insets_cases := [
@@ -894,6 +982,7 @@ func _test_localization() -> void:
 		"common.back", "common.cancel", "common.close", "settings.language", "settings.touch_controls",
 		"settings.touch_opacity", "settings.touch_scale", "settings.touch_haptics",
 		"settings.ui_sound", "settings.ui_effects", "settings.aspect_mode",
+		"settings.flash_guard", "settings.export_saves", "settings.import_saves",
 	]
 	var too_wide: Array[String] = []
 	for key: String in button_keys:

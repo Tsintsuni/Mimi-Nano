@@ -71,8 +71,20 @@ ningún servidor.
   juegos y uso de almacenamiento.
 - SRAM por juego, 4 ranuras de guardado con miniaturas, carrusel de rebobinado
   con fotogramas clave capturados, opciones por núcleo en vivo (definiciones en
-  caché), shaders WebGL apilables (predeterminado "Sin shaders") y omisión de
-  Flash Guard.
+  caché) y shaders WebGL apilables (predeterminado "Sin shaders").
+- Copias de seguridad de partidas en Ajustes: **Exportar partidas** descarga un
+  ZIP `MimiNano-Saves-AAAAMMDD-HHMM.zip` con las baterías `.srm` y las 4
+  ranuras de estados (metadatos y miniaturas) de todos los juegos con datos;
+  **Importar partidas** abre el selector de archivos, valida el ZIP, empareja
+  los juegos por el SHA-256 de la ROM instalada (sin importar el nombre del
+  archivo), muestra cuántas partidas/estados son nuevos o se reemplazarán y
+  cuántos juegos se omitirán, y solo escribe tras confirmar. Las ROM, la
+  configuración y los núcleos no se incluyen.
+- **Protección de destellos** (Flash Guard) activa por omisión en modo
+  Estándar: mide cada fotograma en una rejilla 32x18 (luminancia y rojo
+  saturado) en el worker y atenúa subidas bruscas de pantalla completa en el
+  pase final de video. Ajustes permite Desactivada / Estándar / Fuerte y cada
+  juego puede heredar o sobrescribir el modo desde Shaders.
 - PWA: carcasa de la aplicación y núcleos sin conexión mediante service worker
   (basta una visita en línea), icono naranja en el lanzador, aviso INSTALAR
   APLICACIÓN en Inicio/Ajustes, fila de actualización cuando hay una versión

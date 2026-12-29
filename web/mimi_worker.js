@@ -6,6 +6,13 @@
 /* eslint-disable no-restricted-globals */
 "use strict";
 
+if (typeof importScripts === "function" && typeof self !== "undefined" && self.location) {
+	try {
+		importScripts(new URL("flash_metric.js", self.location.href).toString());
+	} catch (err) { /* metric stays disabled; guard fails open */ }
+}
+var flashMetric = (typeof self !== "undefined" && self.MimiFlashMetric) ? self.MimiFlashMetric.create() : null;
+
 var M = null;
 var coreId = "";
 var started = false;
@@ -144,6 +151,7 @@ async function handleStart(msg) {
 				M._free(sp);
 			}
 		}
+		if (flashMetric) flashMetric.reset();
 		var info = safeInfo();
 		fps = info.fps > 1 ? info.fps : 60;
 		sampleRate = info.sampleRate > 0 ? info.sampleRate : 48000;
@@ -209,9 +217,10 @@ function flushVideo() {
 	if (w <= 0 || h <= 0) return;
 	var ptr = M._mimi_core_frame_ptr() >>> 0;
 	if (!ptr) return;
+	var metric = flashMetric ? flashMetric.update(M.HEAPU8, w, h, ptr) : null;
 	var bytes = M.HEAPU8.slice(ptr, ptr + w * h * 4);
 	lastSentSerial = serial;
-	post({ type: "frame", width: w, height: h, serial: serial, emu: emuFrames, data: bytes.buffer }, [bytes.buffer]);
+	post({ type: "frame", width: w, height: h, serial: serial, emu: emuFrames, flash: metric, data: bytes.buffer }, [bytes.buffer]);
 }
 
 function flushAudio() {
@@ -639,6 +648,9 @@ function handleMessage(msg) {
 				var rb = rs ? rs : new Uint8Array(0);
 				post({ type: "sram_value", id: msg.id || 0, dataB64: bytesToB64(rb) });
 			}
+			return;
+		case "flash_reset":
+			if (flashMetric) flashMetric.reset();
 			return;
 		default:
 			post({ type: "log", text: "worker: unknown message type " + String(msg.type) });

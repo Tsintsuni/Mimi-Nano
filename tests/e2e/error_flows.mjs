@@ -104,7 +104,7 @@ async function main() {
 		// Corrupt ZIP import through Settings -> ADD GAMES shows a localized error code.
 		await press(page, ["v"]);
 		await waitForSnapshot(page, (s) => s.screen === "settings" && s.ui && s.ui.focus_id === "language", 8000, "settings open");
-		await press(page, Array(11).fill("ArrowDown"), 55); // add_games row
+		await press(page, Array(12).fill("ArrowDown"), 55); // add_games row
 		await sleep(200);
 		checks.equal((await snapshot(page)).ui.focus_id, "add_games", "ADD GAMES row reachable");
 		const [chooser] = await Promise.all([

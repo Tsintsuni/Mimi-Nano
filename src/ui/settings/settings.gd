@@ -20,6 +20,7 @@ const SfxFeedback = preload("res://src/ui/components/sfx_feedback.gd")
 const ShaderPanel = preload("res://src/ui/components/shader_panel.gd")
 const TouchScroll = preload("res://src/ui/components/touch_scroll.gd")
 const WebBridge = preload("res://src/web/web_bridge.gd")
+const SaveBackupService = preload("res://src/core/save_backup_service.gd")
 const TextFit = preload("res://src/ui/models/text_fit.gd")
 
 const ROW_HEIGHT := 56.0
@@ -34,6 +35,12 @@ const HINT_ACTIONS := [
 var restore_state: Dictionary = {}
 
 var _bridge: WebBridge
+var _backup_service: RefCounted
+var _backup_import_pending := false
+var _backup_import_started_ms := 0
+var _backup_import_plan: Dictionary = {}
+var _backup_last_export: Dictionary = {}
+var _backup_last_import: Dictionary = {}
 var _rows_by_id: Dictionary = {}
 var _row_order: Array[String] = []
 var _title: Label
@@ -71,6 +78,7 @@ var _controls: Dictionary = {}
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_bridge = WebBridge.new()
+	_backup_service = SaveBackupService.new(_bridge)
 	_build()
 	_refresh_texts()
 	_refresh_values()
@@ -118,12 +126,15 @@ func _build() -> void:
 	_add_choice("touch_opacity", "settings.touch_opacity", "settings.touch_opacity_help")
 	_add_choice("touch_scale", "settings.touch_scale", "settings.touch_scale_help")
 	_add_choice("touch_haptics", "settings.touch_haptics", "settings.touch_haptics_help")
+	_add_choice("flash_guard", "settings.flash_guard", "settings.flash_guard_help")
 	# Action rows
 	_add_button("core_options", "settings.core_options", "settings.core_options_help", Callable(self, "_on_core_options_pressed"))
 	_add_button("controller_mapping", "settings.controller_mapping", "settings.controller_mapping_help", Callable(self, "_on_controller_pressed"))
 	_add_button("shaders", "settings.shaders", "settings.shaders_help", Callable(self, "_on_shaders_pressed"))
 	_add_button("add_games", "home.add_games", "settings.add_games_help", Callable(self, "_on_add_games_pressed"))
 	_add_button("manage_games", "settings.manage_games", "settings.manage_games_help", Callable(self, "_on_manage_games_pressed"))
+	_add_button("export_saves", "settings.export_saves", "settings.export_saves_help", Callable(self, "_on_export_saves_pressed"))
+	_add_button("import_saves", "settings.import_saves", "settings.import_saves_help", Callable(self, "_on_import_saves_pressed"))
 	_add_button("install", "settings.install_app", "settings.install_app_help", Callable(self, "_on_install_pressed"))
 	_add_button("update", "settings.update_app", "settings.update_app_help", Callable(self, "_on_update_pressed"))
 	_add_button("about", "settings.about", "settings.about_help", Callable(self, "_on_about_pressed"))
@@ -354,6 +365,8 @@ func _refresh_texts() -> void:
 			"shaders": button.text = Locale.t("settings.shaders")
 			"add_games": button.text = Locale.t("home.add_games")
 			"manage_games": button.text = Locale.t("settings.manage_games")
+			"export_saves": button.text = Locale.t("settings.export_saves")
+			"import_saves": button.text = Locale.t("settings.import_saves")
 			"install": button.text = Locale.t("settings.install_app") if not (_bridge.is_available() and _bridge.is_standalone()) else Locale.t("settings.installed")
 			"update": button.text = Locale.t("settings.update_app")
 			"about": button.text = Locale.t("settings.about")
@@ -410,6 +423,12 @@ func _refresh_values() -> void:
 	scale_row.configure("settings.touch_scale", scale_options, Config.get_touch_scale())
 	var haptics_row: ChoiceRow = _rows_by_id["touch_haptics"]
 	haptics_row.configure("settings.touch_haptics", _on_off_options(), Config.get_touch_haptics())
+	var guard_row: ChoiceRow = _rows_by_id["flash_guard"]
+	guard_row.configure("settings.flash_guard", [
+		{ "value": "off", "text": Locale.t("shader.guard_off") },
+		{ "value": "standard", "text": Locale.t("shader.guard_standard") },
+		{ "value": "strong", "text": Locale.t("shader.guard_strong") },
+	], Config.get_flash_guard_mode())
 
 
 func _on_off_options() -> Array:
@@ -437,11 +456,13 @@ func _on_choice_changed(value: Variant, id: String) -> void:
 			Config.set_touch_scale(int(value))
 		"touch_haptics":
 			Config.set_touch_haptics(bool(value))
+		"flash_guard":
+			Config.set_flash_guard_mode(str(value))
 	Sfx.play("toggle")
 
 
 func _on_config_changed(key: String) -> void:
-	if key in ["locale", "aspect_mode", "ui_sound", "ui_effects", "touch_controls", "touch_opacity", "touch_scale", "touch_haptics"]:
+	if key in ["locale", "aspect_mode", "ui_sound", "ui_effects", "touch_controls", "touch_opacity", "touch_scale", "touch_haptics", "flash_guard"]:
 		_refresh_values()
 
 
@@ -518,6 +539,12 @@ func request_back() -> bool:
 		return true
 	if _confirm != null and _confirm.visible:
 		_confirm.cancel()
+		return true
+	if _backup_import_pending:
+		_backup_import_pending = false
+		if _backup_service != null:
+			_backup_service.discard_import()
+		_set_status("settings.import_cancelled")
 		return true
 	if _shader_panel != null and _shader_panel.visible:
 		_shader_panel.handle_input(_back_event())
@@ -644,6 +671,110 @@ func _on_update_pressed() -> void:
 		JsEnv.pwa_update()
 	else:
 		_set_status("settings.update_none")
+
+
+func _on_export_saves_pressed() -> void:
+	if _backup_service == null:
+		return
+	var result: Dictionary = _backup_service.export_all(Library.get_all_games())
+	_backup_last_export = result
+	if bool(result.get("ok", false)):
+		_set_status("settings.export_done", [int(result.get("games_count", 0))], 4200)
+		Sfx.play("save")
+	else:
+		var error := str(result.get("error", "export_failed"))
+		if error == "nothing_to_export":
+			_set_status("settings.export_none", [], 4200)
+		else:
+			_set_status("settings.export_failed", [], 4200)
+		Sfx.play("error")
+	request_ui_redraw()
+
+
+func _on_import_saves_pressed() -> void:
+	if _backup_service == null or _backup_import_pending:
+		return
+	if _confirm != null and _confirm.visible:
+		return
+	var result: Dictionary = _backup_service.pick_import()
+	if not bool(result.get("ok", false)):
+		_set_status("settings.import_invalid", [], 4200)
+		Sfx.play("error")
+		return
+	_backup_import_pending = true
+	_backup_import_started_ms = Time.get_ticks_msec()
+	_backup_import_plan = {}
+	_set_status("settings.import_choose", [], 120000)
+	request_ui_redraw()
+
+
+func _poll_backup_import() -> void:
+	if _backup_service == null:
+		_backup_import_pending = false
+		return
+	var status: Dictionary = _backup_service.poll_import()
+	if not bool(status.get("ready", false)):
+		if Time.get_ticks_msec() - _backup_import_started_ms > 120000:
+			_backup_import_pending = false
+			_backup_service.discard_import()
+			_set_status("settings.import_invalid", [], 4200)
+		return
+	_backup_import_pending = false
+	if not bool(status.get("ok", false)):
+		_backup_service.discard_import()
+		var error := str(status.get("error", ""))
+		if error == "cancelled":
+			_set_status("settings.import_cancelled", [], 3600)
+		else:
+			_set_status("settings.import_invalid", [], 4200)
+			Sfx.play("error")
+		request_ui_redraw()
+		return
+	var manifest: Dictionary = status.get("manifest", {})
+	if manifest.is_empty():
+		_backup_service.discard_import()
+		_set_status("settings.import_invalid", [], 4200)
+		Sfx.play("error")
+		return
+	var plan: Dictionary = _backup_service.build_plan(manifest, Library.get_all_games())
+	var counts: Dictionary = plan.get("counts", {})
+	if int(counts.get("matched_games", 0)) == 0:
+		_backup_service.discard_import()
+		_set_status("settings.import_no_match", [], 4500)
+		Sfx.play("error")
+		request_ui_redraw()
+		return
+	_backup_import_plan = plan
+	var body := Locale.t("confirm.import_body", [
+		int(counts.get("matched_games", 0)), int(counts.get("unmatched_games", 0)),
+		int(counts.get("new_saves", 0)), int(counts.get("replaced_saves", 0)),
+		int(counts.get("new_states", 0)), int(counts.get("replaced_states", 0)),
+	])
+	var return_focus: Control = _controls.get("import_saves", null)
+	_pending_confirm = Callable(self, "_apply_backup_import")
+	_confirm.ask(Locale.t("confirm.import_title"), body, Locale.t("confirm.import_confirm"), return_focus)
+	_confirm.get_cancel_button().grab_focus()
+	request_ui_redraw()
+
+
+func _apply_backup_import() -> void:
+	var plan := _backup_import_plan
+	_backup_import_plan = {}
+	if plan.is_empty() or _backup_service == null:
+		return
+	var result: Dictionary = _backup_service.apply_plan(plan)
+	_backup_last_import = result
+	_backup_service.discard_import()
+	if bool(result.get("ok", false)):
+		_set_status("settings.import_done", [
+			int(result.get("games", 0)), int(result.get("saves", 0)), int(result.get("states", 0)),
+		], 4800)
+		Sfx.play("load")
+	else:
+		_set_status("settings.import_failed", [], 4500)
+		Sfx.play("error")
+	_focus_control("import_saves")
+	request_ui_redraw()
 
 
 func _focus_control(id: String) -> void:
@@ -786,6 +917,14 @@ func _on_confirm_accepted() -> void:
 
 func _on_confirm_cancelled() -> void:
 	_pending_confirm = Callable()
+	if not _backup_import_plan.is_empty():
+		_backup_import_plan = {}
+		if _backup_service != null:
+			_backup_service.discard_import()
+		_set_status("settings.import_cancelled", [], 3600)
+		_focus_control("import_saves")
+		request_ui_redraw()
+		return
 	if _manage_overlay != null and _manage_overlay.visible:
 		_focus_manage(0)
 
@@ -826,6 +965,8 @@ func _process(_delta: float) -> void:
 	if not _status_key.is_empty() and Time.get_ticks_msec() >= _status_until_ms:
 		_status_key = ""
 		_refresh_help()
+	if _backup_import_pending:
+		_poll_backup_import()
 
 
 func get_debug_summary() -> Dictionary:
@@ -879,7 +1020,15 @@ func get_debug_summary() -> Dictionary:
 			"touch_opacity": Config.get_touch_opacity(),
 			"touch_scale": Config.get_touch_scale(),
 			"touch_haptics": Config.get_touch_haptics(),
+			"flash_guard": Config.get_flash_guard_mode(),
 		},
+		"backup_import_pending": _backup_import_pending,
+		"backup_plan": _backup_import_plan.get("counts", {}) if not _backup_import_plan.is_empty() else {},
+		"backup_last_export": _backup_last_export,
+		"backup_last_import": _backup_last_import,
+		"confirm_title": _confirm_title_text(),
+		"confirm_body": _confirm_body_text(),
+		"confirm_actions": _confirm_actions_debug(),
 		"manage_scroll_rect": _rect_dict(_manage_scroll),
 		"about_scroll_rect": _rect_dict(_about_scroll),
 		"manage_scroll_vertical": _manage_scroll.scroll_vertical if _manage_scroll != null else 0,
@@ -893,6 +1042,36 @@ func get_debug_summary() -> Dictionary:
 		"install_visible": (_rows_by_id.get("install", null) as Button).visible if _rows_by_id.get("install", null) != null else false,
 		"update_visible": (_rows_by_id.get("update", null) as Button).visible if _rows_by_id.get("update", null) != null else false,
 	}
+
+
+func _confirm_title_text() -> String:
+	if _confirm == null or not _confirm.visible:
+		return ""
+	var state: Dictionary = _confirm.call("get_ui_state")
+	var label: Variant = state.get("title", null)
+	return label.text if label is Label else ""
+
+
+func _confirm_body_text() -> String:
+	if _confirm == null or not _confirm.visible:
+		return ""
+	var state: Dictionary = _confirm.call("get_ui_state")
+	var label: Variant = state.get("body", null)
+	return label.text if label is Label else ""
+
+
+func _confirm_actions_debug() -> Dictionary:
+	if _confirm == null or not _confirm.visible:
+		return {}
+	var state: Dictionary = _confirm.call("get_ui_state")
+	var out: Dictionary = {}
+	var confirm_button: Variant = state.get("confirm_button", null)
+	var cancel_button: Variant = state.get("cancel_button", null)
+	if confirm_button is Control:
+		out["confirm"] = _rect_dict(confirm_button as Control)
+	if cancel_button is Control:
+		out["cancel"] = _rect_dict(cancel_button as Control)
+	return out
 
 
 func _rect_dict(control: Control) -> Dictionary:

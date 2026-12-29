@@ -313,6 +313,55 @@ func take_sram_buffer() -> Variant:
 	return _j.takeSramBuffer()
 
 
+# ---- save backups ---------------------------------------------------------
+
+func backup_export_begin() -> bool:
+	if _j == null:
+		return false
+	return int(_j.backupExportBegin()) == 1
+
+
+func backup_export_add_b64(name: String, b64: String) -> bool:
+	if _j == null:
+		return false
+	return int(_j.backupExportAddB64(name, b64)) == 1
+
+
+func backup_export_finish(filename: String) -> String:
+	if _j == null:
+		return "{\"ok\":false,\"error\":\"web_bridge_unavailable\"}"
+	return str(_j.backupExportFinish(filename))
+
+
+func backup_export_status_json() -> String:
+	if _j == null:
+		return "{\"active\":false}"
+	return str(_j.backupExportStatus())
+
+
+func pick_backup_file() -> String:
+	if _j == null:
+		return "{\"ok\":false,\"error\":\"web_bridge_unavailable\"}"
+	return str(_j.pickBackupFile())
+
+
+func backup_import_status_json() -> String:
+	if _j == null:
+		return "{\"busy\":false,\"ready\":false,\"ok\":false,\"error\":\"web_bridge_unavailable\"}"
+	return str(_j.backupImportStatus())
+
+
+func take_backup_file(path: String) -> Variant:
+	if _j == null:
+		return null
+	return _j.backupImportTakeFile(path)
+
+
+func backup_import_discard() -> void:
+	if _j != null:
+		_j.backupImportDiscard()
+
+
 # ---- buffer helpers -------------------------------------------------------
 
 static func buffer_to_bytes(value: Variant) -> PackedByteArray:

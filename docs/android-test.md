@@ -688,3 +688,29 @@ smoke 4/4 (Gambatte, mGBA, Nestopia, Snes9x); `pwa_smoke` 32/32;
   `/source/mimi-nano-source-5b945aaa710f.tar.gz` 20,949,240 bytes HTTP 200;
   manifest theme `#000000`, background `#12141c`; live `phone_installed`
   58/58 and phone tests above run against the deployed build.
+
+## Follow-up 37 - save backups and Flash Guard verification
+
+- **Desktop:** `scripts\test_all.ps1` -> **ALL SUITES PASSED** after adding
+  save backups and the real Flash Guard metric: `run_tests` 402/402 (incl.
+  SaveBackup manifest/plan/merge and FlashGuard envelope checks),
+  `flash_metric` 13/13, core smoke 4/4, `pwa_smoke` 32/32, `slice_gb` 26/26,
+  `library_flow` 46/46, `touch_flow` 26/26, `android_polish` 35/35,
+  `error_flows` 16/16, `stress` 10/10, `media_settings` 11/11,
+  `settings_touch` 48/48, new `flash_guard` 23/23, new `save_backup` 46/46,
+  `responsive_flow` 80/80, `touch_home` 33/33, `transport_flow` 27/27,
+  `core_matrix` 76/76.
+- **Phone (moto g34 5G, Chrome 159, local build/web over adb reverse):**
+  `phone_responsive` 42/42 on the build with the new Flash protection and
+  Export/Import saves rows (portrait rows >= 54 px, bottom-sheet option rows
+  >= 52 px, gesture scrolling/edges unchanged). On-device Flash Guard check:
+  the 3-option bottom sheet selected Fuerte/Estándar, real Game Boy palette
+  frames produced luminance and dimmed exposure matching the App post-process
+  (`0.4053` / `0.3378`), and Off stayed at 1.0/bypassed in desktop E2E.
+  Export on the phone produced
+  `/sdcard/Download/MimiNano-Saves-20261229-1736.zip` (1,265,841 bytes),
+  listed in Chrome Downloads. The full on-device import DocumentsUI pass was
+  not completed: the test phone was rebooted while troubleshooting Android
+  Chrome's download prompts and remained at its secure lock screen requiring
+  user unlock; the import flow itself is covered end to end on desktop and in
+  a fresh profile by `save_backup.mjs`.

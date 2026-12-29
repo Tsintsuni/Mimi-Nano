@@ -258,8 +258,9 @@ keeps `errors` for `pollSessionEvents`.
   start, `notify_options_changed`, readings), save/load state (placeholder
   file on save, async write, load queued behind pending save, `pending_ops`),
   rewind (entries cache, lazy thumbnail cache, `load_rewind`, `clear_rewind`),
-  `drain_messages/log`, stubs (`get_flash_metric -> {frame:-1}`,
-  cheats/disk/pointers). Off-web every method returns safe empty/unavailable
+  `drain_messages/log`, `get_flash_metric()` / `reset_flash_metric()` (32x18
+  worker metric attached to each presented frame; reset sends `flash_reset`
+  and clears the host cache), stubs (cheats/disk/pointers). Off-web every method returns safe empty/unavailable
   values (`start_session` -> `ERR_UNAVAILABLE`, startup state 2
   `web_bridge_unavailable`). `CoreCatalog` owns the core table;
   `module_id_for_core` currently maps base names `*_libretro`/ids to module
@@ -319,12 +320,20 @@ keeps `errors` for `pollSessionEvents`.
 - `InputMode`: ignores Godot's emulated mouse events from touch
   (`device == -1`) so `touch_active` stays true and the auto touch gamepad
   stays visible.
-- Settings screen: gesture-scrolled list of ChoiceRow/Button rows (language, screen
-  size, aspect mode, UI sound, UI effects, touch controls/opacity/scale/
-  haptics, core options, controller mapping, shaders, add games, manage games,
-  install app, update app, about/licenses, BACK). Overlays: manage games
-  (list + delete confirm + storage usage), about/licenses text, ConfirmModal,
-  ShaderPanel. Focus/scroll state returned via `get_settings_state()` and
+- Settings screen: gesture-scrolled list of ChoiceRow/Button rows (language,
+  aspect mode, UI sound, UI effects, touch controls/opacity/scale/haptics,
+  flash guard, core options, controller mapping, shaders, add games, manage
+  games, export saves, import saves, install app, update app, about/licenses,
+  BACK). Overlays: manage games (list + delete confirm + storage usage),
+  about/licenses text, ConfirmModal, ShaderPanel. Save backups use the pure
+  `src/ui/models/save_backup.gd` manifest/plan model plus
+  `src/core/save_backup_service.gd`: `Export saves` stages base64 files through
+  `MimiBridge.backupExport*` and downloads a stored ZIP (`mimi-backup.json`,
+  `saves/<romId>.srm`, `states/<romId>/slotN.state|.png`); `Import saves` uses
+  a hidden file input, validates manifest/path/CRC/caps in JS, previews
+  matched/unmatched and new/replaced counts in ConfirmModal, then writes via
+  `Storage`/`StateStore` under local game keys and syncs IDBFS. ROMs,
+  config and cores are never included. Focus/scroll state returned via `get_settings_state()` and
   restored through `restore_state` when returning from sub-screens.
   `TouchScroll` (raw ScreenTouch/ScreenDrag with fling inertia, clamped
   drag-anywhere scrolling, tap-vs-drag slop, horizontal value swipe, slim
@@ -359,9 +368,12 @@ called after writes):
   `core_options`, `recent_games`, `favorite_games`, `shader_default`,
   `shader_profiles`, `flash_guard`. Unknown keys preserved; invalid values fall
   back; write failures roll back in-memory changes.
-- `user://saves/<romId>.srm`: core SRAM (written atomically when changed).
+- `user://saves/<romId>.srm`: core SRAM (written atomically when changed;
+  exported/imported by save backups).
 - `user://states/<key>.stateN/.png/.meta.json`: save slots (StateStore key =
-  sanitized game title + 8-hex digest of `system|rom_path`).
+  sanitized game title + 8-hex digest of `system|rom_path`; imported slots map
+  to the local installed game key and merge metadata so untouched slots keep
+  their timestamps).
 - `user://cache/core_options/<core base>.json`: option definitions (schema v1).
 - `user://probe_boot.json`: test-only boot counter.
 - `user://shader` profiles live inside config (`shader_default`,
@@ -424,14 +436,29 @@ hex), name, title, ext, system, size, addedAt, data: ArrayBuffer}`) and `meta`
 ## Shaders / Flash Guard
 
 - `ShaderLibrary.default_profile()` uses scaler `none` ("No shaders");
-  `layers_for` only adds the fixed Flash Guard layer which
-  `GamePostProcess` keeps bypassed (no viewport/shader built) while exposure
-  is 1.0. `WebHost.get_flash_metric()` returns `{frame:-1}`, so Flash Guard
-  stays bypassed.
-- Verified on desktop Edge/WebGL2 (`tests/e2e/media_settings.mjs`): paused
-  frame changes when switching none -> bilinear -> sharp bilinear -> scale2x
-  and returns byte-identical to the original when switching back to none;
-  no shader compile errors.
+  `layers_for` adds the fixed Flash Guard layer unless the effective mode is
+  `off`. `GamePostProcess` keeps the guard bypassed (no viewport/shader built)
+  while exposure is 1.0 and reuses the built pass when exposure drops.
+- `web/flash_metric.js` ports Mimi's native `FlashMetric` to the worker: a
+  32x18 grid sampled at 2x2 points per cell, squared sRGB linear luma,
+  saturated-red energy and per-cell rise thresholds of 0.08. The metric
+  (`{frame, mean_luma, bright_area, red_area}`) rides with each `frame`
+  message and the bridge's delayed frame queue, so the presented frame and
+  metric stay aligned. `Player` feeds `WebHost.get_flash_metric()` into
+  `FlashGuard.on_metric()` and applies the gain through
+  `App.set_game_flash_exposure()` -> `GamePostProcess.set_exposure()`. Guard
+  reset (`reset_flash_metric` + exposure 1.0) happens on state load, rewind
+  restore, reset, guard-mode change and exit; scaler/effect changes keep the
+  current envelope so paused/static frames do not brighten for one frame.
+  Settings exposes `Flash protection` (Off/Standard/Strong, default Standard)
+  and ShaderPanel keeps the per-game inherit/override row in Shaders.
+- Verified by `tests/web/node/flash_metric.mjs` (13 checks, reference math,
+  offset, reset), headless `run_tests.gd` FlashGuard envelope checks, rendered
+  `tests/e2e/flash_guard.mjs` (23 checks: Settings cycles, worker luminance on
+  real frames, Strong dims exposure on a real palette flash and App post-process
+  receives it, Off stays 1.0/bypassed), and `tests/e2e/media_settings.mjs`
+  (paused frame changes for bilinear/sharp/scale2x and returns byte-identical
+  on No shaders).
 
 ## PWA / offline
 

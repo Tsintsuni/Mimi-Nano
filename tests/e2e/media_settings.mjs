@@ -52,7 +52,7 @@ async function main() {
 		// ---- Settings: Controller mapping screen ----------------------------
 		await press(page, ["v"]);
 		await waitForSnapshot(page, (s) => s.screen === "settings" && s.ui && s.ui.focus_id === "language", 8000, "settings");
-		await press(page, Array(9).fill("ArrowDown"), 60); // language(0)+9 -> controller_mapping(9)
+		await press(page, Array(10).fill("ArrowDown"), 60); // language(0)+10 -> controller_mapping(10)
 		await sleep(200);
 		checks.equal((await snapshot(page)).ui.focus_id, "controller_mapping", "controller mapping row reachable");
 		await press(page, ["Enter"]);
@@ -65,7 +65,7 @@ async function main() {
 		checks.equal(snap.ui.focus_id, "controller_mapping", "leaving controller mapping restores the Settings focus row");
 
 		// ---- Settings: default Shaders editor -------------------------------
-		await press(page, ["ArrowDown"]); // shaders row (11)
+		await press(page, ["ArrowDown"]); // shaders row (12)
 		await sleep(200);
 		checks.equal((await snapshot(page)).ui.focus_id, "shaders", "shaders row reachable in Settings");
 		await press(page, ["Enter"]);

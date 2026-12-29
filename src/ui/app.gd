@@ -691,6 +691,7 @@ func _refresh_debug_state() -> void:
 		var raw_extra: Variant = _current_screen.call("get_debug_summary")
 		if raw_extra is Dictionary:
 			screen_extra = raw_extra
+	var post_state: Dictionary = _post_process.get_ui_state() if _post_process != null else {}
 	var state := {
 		"ui": screen_extra,
 		"panel": panel,
@@ -729,6 +730,9 @@ func _refresh_debug_state() -> void:
 		"ui_density": Ui.density,
 		"ui_root_scale": _ui_scale_to_root,
 		"video_rect": _debug_video_rect(),
+		"flash_guard_exposure": float(post_state.get("exposure", 1.0)),
+		"flash_guard_bypass": bool(post_state.get("guard_bypass", true)),
+		"flash_guard_built": bool(post_state.get("built_guard", false)),
 	}
 	var json := JSON.stringify(state)
 	if json != _last_debug_json:

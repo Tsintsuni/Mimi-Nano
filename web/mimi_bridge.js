@@ -325,6 +325,7 @@
 			}
 			var flags = view.getUint16(p + 8, true);
 			var method = view.getUint16(p + 10, true);
+			var crc = view.getUint32(p + 16, true);
 			var compSize = view.getUint32(p + 20, true);
 			var uncompSize = view.getUint32(p + 24, true);
 			var nameLen = view.getUint16(p + 28, true);
@@ -336,7 +337,7 @@
 			}
 			var name = decoder.decode(u8.subarray(p + 46, p + 46 + nameLen));
 			entries.push({
-				name: name, flags: flags, method: method, compSize: compSize,
+				name: name, flags: flags, method: method, crc: crc, compSize: compSize,
 				uncompSize: uncompSize, localOffset: localOffset
 			});
 			p += 46 + nameLen + extraLen + commentLen;
@@ -344,7 +345,8 @@
 		return entries;
 	}
 
-	function extractZipEntry(buffer, entry) {
+	function extractZipEntry(buffer, entry, cap) {
+		var limit = cap > 0 ? cap : MAX_ROM_BYTES;
 		var view = new DataView(buffer);
 		var u8 = new Uint8Array(buffer);
 		var off = entry.localOffset;
@@ -360,13 +362,13 @@
 		}
 		var data = u8.subarray(dataStart, dataEnd);
 		if (entry.method === 0) {
-			if (data.length > MAX_ROM_BYTES) {
-				return Promise.reject({ code: "too_large", detail: "ROM exceeds limit" });
+			if (data.length > limit) {
+				return Promise.reject({ code: "too_large", detail: "archive entry exceeds limit" });
 			}
 			return Promise.resolve(data.slice());
 		}
 		if (entry.method === 8) {
-			return inflateRaw(data.slice(), MAX_ROM_BYTES);
+			return inflateRaw(data.slice(), limit);
 		}
 		return Promise.reject({ code: "unsupported_zip_method", detail: "method " + entry.method });
 	}
@@ -567,6 +569,456 @@
 		navigator.storage.persist().then(function (p) {
 			storageInfo.persisted = !!p;
 		}).catch(function () {});
+	}
+
+	// ---- save backup export / import --------------------------------------
+
+	var BACKUP_MANIFEST_NAME = "mimi-backup.json";
+	var BACKUP_FORMAT = "mimi-nano-saves";
+	var BACKUP_VERSION = 1;
+	var MAX_BACKUP_FILE_BYTES = 32 * 1024 * 1024;
+	var MAX_BACKUP_THUMB_BYTES = 4 * 1024 * 1024;
+	var MAX_BACKUP_MANIFEST_BYTES = 1024 * 1024;
+	var MAX_BACKUP_ARCHIVE_BYTES = 256 * 1024 * 1024;
+	var MAX_BACKUP_UNCOMPRESSED_BYTES = 256 * 1024 * 1024;
+	var MAX_BACKUP_ENTRIES = 4096;
+
+	var crcTable = null;
+
+	function crc32Bytes(u8) {
+		if (!crcTable) {
+			crcTable = new Uint32Array(256);
+			for (var n = 0; n < 256; n++) {
+				var c = n;
+				for (var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+				crcTable[n] = c >>> 0;
+			}
+		}
+		var crc = 0xFFFFFFFF;
+		for (var i = 0; i < u8.length; i++) crc = crcTable[(crc ^ u8[i]) & 0xFF] ^ (crc >>> 8);
+		return (crc ^ 0xFFFFFFFF) >>> 0;
+	}
+
+	function validBackupEntryName(name) {
+		if (typeof name !== "string" || name.length === 0 || name.length > 240) return false;
+		if (name.indexOf("\\") >= 0 || name.indexOf("\0") >= 0 || name.charAt(0) === "/") return false;
+		var parts = name.split("/");
+		for (var i = 0; i < parts.length; i++) {
+			if (!parts[i] || parts[i] === "." || parts[i] === "..") return false;
+		}
+		return true;
+	}
+
+	function backupNumber(value, fallback) {
+		return (typeof value === "number" && isFinite(value) && Math.floor(value) === value) ? value : fallback;
+	}
+
+	function backupText(value, maxLength, fallback) {
+		var text = typeof value === "string" ? value.trim() : "";
+		if (!text) return fallback;
+		return text.length > maxLength ? text.slice(0, maxLength) : text;
+	}
+
+	function validateBackupManifest(raw) {
+		if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw { code: "invalid_manifest", detail: "not an object" };
+		if (raw.format !== BACKUP_FORMAT || backupNumber(raw.version, -1) !== BACKUP_VERSION) {
+			throw { code: "invalid_manifest", detail: "format/version" };
+		}
+		if (!Array.isArray(raw.games) || raw.games.length === 0 || raw.games.length > MAX_BACKUP_ENTRIES) {
+			throw { code: "invalid_manifest", detail: "games" };
+		}
+		var seenIds = {};
+		var games = [];
+		for (var i = 0; i < raw.games.length; i++) {
+			var g = raw.games[i];
+			if (!g || typeof g !== "object" || Array.isArray(g)) throw { code: "invalid_manifest", detail: "game" };
+			var romId = typeof g.rom_id === "string" ? g.rom_id.trim() : "";
+			if (!/^[0-9a-f]{64}$/.test(romId) || seenIds[romId]) throw { code: "invalid_manifest", detail: "rom_id" };
+			seenIds[romId] = true;
+			var saveSize = backupNumber(g.save_size, -1);
+			if (saveSize < 0 || saveSize > MAX_BACKUP_FILE_BYTES) throw { code: "invalid_manifest", detail: "save_size" };
+			if (!Array.isArray(g.slots) || g.slots.length > 4) throw { code: "invalid_manifest", detail: "slots" };
+			var seenSlots = {};
+			var slots = [];
+			for (var j = 0; j < g.slots.length; j++) {
+				var s = g.slots[j];
+				if (!s || typeof s !== "object" || Array.isArray(s)) throw { code: "invalid_manifest", detail: "slot" };
+				var slot = backupNumber(s.slot, -1);
+				if (slot < 0 || slot > 3 || seenSlots[slot]) throw { code: "invalid_manifest", detail: "slot index" };
+				seenSlots[slot] = true;
+				var stateSize = backupNumber(s.state_size, -1);
+				if (stateSize <= 0 || stateSize > MAX_BACKUP_FILE_BYTES) throw { code: "invalid_manifest", detail: "state_size" };
+				if (typeof s.has_thumb !== "boolean") throw { code: "invalid_manifest", detail: "has_thumb" };
+				var thumbSize = backupNumber(s.thumb_size, -1);
+				if (s.has_thumb) {
+					if (thumbSize <= 0 || thumbSize > MAX_BACKUP_THUMB_BYTES) throw { code: "invalid_manifest", detail: "thumb_size" };
+				} else if (thumbSize !== 0) {
+					throw { code: "invalid_manifest", detail: "thumb_size" };
+				}
+				var time = backupNumber(s.time, 0);
+				var playtime = backupNumber(s.playtime, 0);
+				if (time < 0 || playtime < 0) throw { code: "invalid_manifest", detail: "time" };
+				slots.push({
+					slot: slot, time: time, playtime: playtime, state_size: stateSize,
+					has_thumb: s.has_thumb, thumb_size: thumbSize
+				});
+			}
+			if (saveSize === 0 && slots.length === 0) throw { code: "invalid_manifest", detail: "empty game" };
+			slots.sort(function (a, b) { return a.slot - b.slot; });
+			games.push({
+				rom_id: romId,
+				title: backupText(g.title, 200, "Game"),
+				system: backupText(g.system, 64, ""),
+				core: backupText(g.core, 128, ""),
+				save_size: saveSize,
+				slots: slots
+			});
+		}
+		return {
+			format: BACKUP_FORMAT,
+			version: BACKUP_VERSION,
+			app: backupText(raw.app, 64, "Mimi Nano"),
+			app_version: backupText(raw.app_version, 64, ""),
+			created: Math.max(0, backupNumber(raw.created, 0)),
+			games: games
+		};
+	}
+
+	function expectedBackupFiles(manifest) {
+		var expected = new Map();
+		for (var i = 0; i < manifest.games.length; i++) {
+			var g = manifest.games[i];
+			if (g.save_size > 0) expected.set("saves/" + g.rom_id + ".srm", { size: g.save_size });
+			for (var j = 0; j < g.slots.length; j++) {
+				var s = g.slots[j];
+				expected.set("states/" + g.rom_id + "/slot" + s.slot + ".state", { size: s.state_size });
+				if (s.has_thumb) expected.set("states/" + g.rom_id + "/slot" + s.slot + ".png", { size: s.thumb_size });
+			}
+		}
+		return expected;
+	}
+
+	function extractBackupEntry(buffer, entry, limit) {
+		return extractZipEntry(buffer, entry, limit).then(function (bytes) {
+			if (bytes.length > limit) throw { code: "too_large", detail: "archive entry exceeds limit" };
+			if (crc32Bytes(bytes) !== (entry.crc >>> 0)) throw { code: "corrupt_zip", detail: "CRC mismatch for " + entry.name };
+			return bytes;
+		});
+	}
+
+	function parseBackupZip(buffer, archiveName) {
+		return Promise.resolve().then(function () {
+			if (buffer.byteLength > MAX_BACKUP_ARCHIVE_BYTES) throw { code: "too_large", detail: "archive too large" };
+			var entries;
+			try {
+				entries = readZipEntries(buffer);
+			} catch (err) {
+				throw { code: (err && err.code) || "corrupt_zip", detail: (err && err.detail) || String(err) };
+			}
+			if (!entries.length || entries.length > MAX_BACKUP_ENTRIES) throw { code: "invalid_backup", detail: "entry count" };
+			var byName = new Map();
+			for (var i = 0; i < entries.length; i++) {
+				var entry = entries[i];
+				if (entry.name.endsWith("/")) continue;
+				if (!validBackupEntryName(entry.name)) throw { code: "invalid_backup", detail: "unsafe path" };
+				if ((entry.flags & 1) !== 0) throw { code: "encrypted_zip", detail: entry.name };
+				if (entry.method !== 0 && entry.method !== 8) throw { code: "unsupported_zip_method", detail: "method " + entry.method };
+				if (byName.has(entry.name)) throw { code: "invalid_backup", detail: "duplicate entry" };
+				byName.set(entry.name, entry);
+			}
+			var manifestEntry = byName.get(BACKUP_MANIFEST_NAME);
+			if (!manifestEntry) throw { code: "missing_manifest" };
+			if (manifestEntry.uncompSize > MAX_BACKUP_MANIFEST_BYTES) throw { code: "invalid_manifest", detail: "too large" };
+			return extractBackupEntry(buffer, manifestEntry, MAX_BACKUP_MANIFEST_BYTES).then(function (manifestBytes) {
+				var raw;
+				try {
+					raw = JSON.parse(new TextDecoder("utf-8").decode(manifestBytes));
+				} catch (err) {
+					throw { code: "invalid_manifest", detail: "json" };
+				}
+				var manifest = validateBackupManifest(raw);
+				var expected = expectedBackupFiles(manifest);
+				var names = Array.from(expected.keys());
+				var total = 0;
+				for (var n = 0; n < names.length; n++) {
+					var name = names[n];
+					if (!byName.has(name)) throw { code: "missing_file", detail: name };
+					total += expected.get(name).size;
+				}
+				if (total > MAX_BACKUP_UNCOMPRESSED_BYTES) throw { code: "too_large", detail: "uncompressed too large" };
+				var allowed = {};
+				allowed[BACKUP_MANIFEST_NAME] = true;
+				for (var a = 0; a < names.length; a++) allowed[names[a]] = true;
+				byName.forEach(function (_v, key) {
+					if (!allowed[key]) throw { code: "invalid_backup", detail: "unexpected entry " + key };
+				});
+				var files = new Map();
+				var chain = Promise.resolve();
+				names.forEach(function (path) {
+					chain = chain.then(function () {
+						var info = expected.get(path);
+						var en = byName.get(path);
+						if (en.uncompSize !== info.size) throw { code: "invalid_backup", detail: "size mismatch " + path };
+						return extractBackupEntry(buffer, en, info.size).then(function (bytes) {
+							if (bytes.length !== info.size) throw { code: "invalid_backup", detail: "size mismatch " + path };
+							files.set(path, bytes);
+						});
+					});
+				});
+				return chain.then(function () {
+					return { manifest: manifest, files: files, archiveName: archiveName };
+				});
+			});
+		});
+	}
+
+	function buildStoredZip(entries) {
+		if (!entries.length || entries.length > 65535) throw { code: "too_large", detail: "entry count" };
+		var encoder = new TextEncoder();
+		var now = new Date();
+		var dosTime = ((now.getHours() & 31) << 11) | ((now.getMinutes() & 63) << 5) | ((Math.floor(now.getSeconds() / 2)) & 31);
+		var dosDate = (((Math.max(1980, now.getFullYear()) - 1980) & 127) << 9) | (((now.getMonth() + 1) & 15) << 5) | (now.getDate() & 31);
+		var locals = [];
+		var centrals = [];
+		var offset = 0;
+		for (var i = 0; i < entries.length; i++) {
+			var nameBytes = encoder.encode(entries[i].name);
+			var data = entries[i].data;
+			var crc = crc32Bytes(data);
+			var local = new Uint8Array(30 + nameBytes.length);
+			var lv = new DataView(local.buffer);
+			lv.setUint32(0, 0x04034b50, true);
+			lv.setUint16(4, 20, true);
+			lv.setUint16(6, 0x0800, true);
+			lv.setUint16(8, 0, true);
+			lv.setUint16(10, dosTime, true);
+			lv.setUint16(12, dosDate, true);
+			lv.setUint32(14, crc, true);
+			lv.setUint32(18, data.length, true);
+			lv.setUint32(22, data.length, true);
+			lv.setUint16(26, nameBytes.length, true);
+			local.set(nameBytes, 30);
+			locals.push(local, data);
+			var central = new Uint8Array(46 + nameBytes.length);
+			var cv = new DataView(central.buffer);
+			cv.setUint32(0, 0x02014b50, true);
+			cv.setUint16(4, 20, true);
+			cv.setUint16(6, 20, true);
+			cv.setUint16(8, 0x0800, true);
+			cv.setUint16(10, 0, true);
+			cv.setUint16(12, dosTime, true);
+			cv.setUint16(14, dosDate, true);
+			cv.setUint32(16, crc, true);
+			cv.setUint32(20, data.length, true);
+			cv.setUint32(24, data.length, true);
+			cv.setUint16(28, nameBytes.length, true);
+			cv.setUint16(30, 0, true);
+			cv.setUint16(32, 0, true);
+			cv.setUint16(34, 0, true);
+			cv.setUint16(36, 0, true);
+			cv.setUint32(38, 0, true);
+			cv.setUint32(42, offset, true);
+			central.set(nameBytes, 46);
+			centrals.push(central);
+			offset += local.length + data.length;
+			if (offset > 0xFFFFFFFF) throw { code: "too_large", detail: "ZIP64 not supported" };
+		}
+		var centralSize = 0;
+		for (var c = 0; c < centrals.length; c++) centralSize += centrals[c].length;
+		if (offset + centralSize > 0xFFFFFFFF) throw { code: "too_large", detail: "ZIP64 not supported" };
+		var eocd = new Uint8Array(22);
+		var ev = new DataView(eocd.buffer);
+		ev.setUint32(0, 0x06054b50, true);
+		ev.setUint16(8, entries.length, true);
+		ev.setUint16(10, entries.length, true);
+		ev.setUint32(12, centralSize, true);
+		ev.setUint32(16, offset, true);
+		var out = new Uint8Array(offset + centralSize + 22);
+		var pos = 0;
+		for (var l = 0; l < locals.length; l++) { out.set(locals[l], pos); pos += locals[l].length; }
+		for (var cc = 0; cc < centrals.length; cc++) { out.set(centrals[cc], pos); pos += centrals[cc].length; }
+		out.set(eocd, pos);
+		return out;
+	}
+
+	var backupExport = { active: false, entries: [], seen: new Map(), totalBytes: 0, lastResult: null };
+
+	function backupExportBegin() {
+		backupExport = { active: true, entries: [], seen: new Map(), totalBytes: 0, lastResult: backupExport.lastResult };
+		return 1;
+	}
+
+	function backupExportAddB64(name, b64) {
+		if (!backupExport.active) return 0;
+		var entryName = String(name || "");
+		if (!validBackupEntryName(entryName) || backupExport.seen.has(entryName)) return 0;
+		var bytes;
+		try { bytes = base64ToBytes(String(b64 || "")); } catch (err) { return 0; }
+		if (bytes.length > MAX_BACKUP_FILE_BYTES) return 0;
+		if (backupExport.totalBytes + bytes.length > MAX_BACKUP_UNCOMPRESSED_BYTES) return 0;
+		backupExport.entries.push({ name: entryName, data: bytes });
+		backupExport.seen.set(entryName, true);
+		backupExport.totalBytes += bytes.length;
+		return 1;
+	}
+
+	function triggerBackupDownload(blob, safeName) {
+		var url = URL.createObjectURL(blob);
+		var link = document.createElement("a");
+		link.href = url;
+		link.download = safeName;
+		link.rel = "noopener";
+		link.style.display = "none";
+		document.body.appendChild(link);
+		link.click();
+		// Android Chrome can take several seconds to copy a blob download
+		// into Downloads after the download bubble appears; revoking too
+		// early cancels it mid-copy. Keep the URL alive for two minutes.
+		setTimeout(function () {
+			try { link.remove(); } catch (err) { /* ignore */ }
+			try { URL.revokeObjectURL(url); } catch (err2) { /* ignore */ }
+		}, 120000);
+	}
+
+	function backupExportFinish(filename) {
+		if (!backupExport.active) return JSON.stringify({ ok: false, error: "not_active" });
+		var safeName = String(filename || "MimiNano-Saves.zip").replace(/[\\/:*?"<>|]/g, "_");
+		if (!/\.zip$/i.test(safeName)) safeName += ".zip";
+		var entries = backupExport.entries;
+		try {
+			var zip = buildStoredZip(entries);
+			var blob = new Blob([zip], { type: "application/zip" });
+			backupExport.active = false;
+			backupExport.entries = [];
+			backupExport.seen = new Map();
+			backupExport.totalBytes = 0;
+			triggerBackupDownload(blob, safeName);
+			var result = { ok: true, mode: "download", filename: safeName, bytes: zip.length, entries: entries.length };
+			backupExport.lastResult = result;
+			return JSON.stringify(result);
+		} catch (err) {
+			backupExport.active = false;
+			backupExport.entries = [];
+			backupExport.seen = new Map();
+			backupExport.totalBytes = 0;
+			var failure = { ok: false, error: (err && err.code) || "download_failed" };
+			backupExport.lastResult = failure;
+			return JSON.stringify(failure);
+		}
+	}
+
+	function backupExportStatus() {
+		var out = { active: !!backupExport.active, entries: backupExport.entries.length, bytes: backupExport.totalBytes };
+		if (backupExport.lastResult) {
+			for (var key in backupExport.lastResult) {
+				if (Object.prototype.hasOwnProperty.call(backupExport.lastResult, key)) out[key] = backupExport.lastResult[key];
+			}
+		}
+		return JSON.stringify(out);
+	}
+
+	function newBackupImport() {
+		return { busy: false, ready: false, ok: false, error: "", archiveName: "", manifest: null, files: new Map(), token: 0 };
+	}
+
+	var backupImport = newBackupImport();
+	var backupFileInput = null;
+
+	function backupImportDiscard() {
+		var token = backupImport.token + 1;
+		backupImport = newBackupImport();
+		backupImport.token = token;
+		return JSON.stringify({ ok: true });
+	}
+
+	function backupImportFail(token, err) {
+		if (backupImport.token !== token) return;
+		var code = (err && err.code) || "read_failed";
+		backupImport.busy = false;
+		backupImport.ready = true;
+		backupImport.ok = false;
+		backupImport.error = String(code);
+		backupImport.manifest = null;
+		backupImport.files = new Map();
+	}
+
+	function ensureBackupFileInput() {
+		if (backupFileInput) return backupFileInput;
+		backupFileInput = document.createElement("input");
+		backupFileInput.type = "file";
+		backupFileInput.multiple = false;
+		backupFileInput.accept = "*/*";
+		backupFileInput.style.display = "none";
+		backupFileInput.setAttribute("aria-hidden", "true");
+		document.body.appendChild(backupFileInput);
+		backupFileInput.addEventListener("cancel", function () {
+			if (backupImport.busy && !backupImport.ready) backupImportFail(backupImport.token, { code: "cancelled" });
+		});
+		backupFileInput.addEventListener("change", function () {
+			var file = backupFileInput.files && backupFileInput.files.length > 0 ? backupFileInput.files[0] : null;
+			backupFileInput.value = "";
+			if (!file) {
+				backupImportFail(backupImport.token, { code: "cancelled" });
+				return;
+			}
+			var token = backupImport.token;
+			backupImport.busy = true;
+			backupImport.ready = false;
+			backupImport.ok = false;
+			backupImport.error = "";
+			backupImport.archiveName = String(file.name || "");
+			backupImport.manifest = null;
+			backupImport.files = new Map();
+			file.arrayBuffer().then(function (buffer) {
+				return parseBackupZip(buffer, String(file.name || ""));
+			}).then(function (parsed) {
+				if (backupImport.token !== token) return;
+				backupImport.files = parsed.files;
+				backupImport.manifest = parsed.manifest;
+				backupImport.archiveName = parsed.archiveName || String(file.name || "");
+				backupImport.busy = false;
+				backupImport.ready = true;
+				backupImport.ok = true;
+				backupImport.error = "";
+			}).catch(function (err) {
+				backupImportFail(token, err);
+			});
+		});
+		return backupFileInput;
+	}
+
+	function pickBackupFile() {
+		try {
+			var oldToken = backupImport.token;
+			backupImport = newBackupImport();
+			backupImport.token = oldToken + 1;
+			backupImport.busy = true;
+			var input = ensureBackupFileInput();
+			input.click();
+			return JSON.stringify({ ok: true });
+		} catch (err) {
+			return JSON.stringify({ ok: false, error: String(err) });
+		}
+	}
+
+	function backupImportStatus() {
+		var out = {
+			busy: !!backupImport.busy,
+			ready: !!backupImport.ready,
+			ok: !!backupImport.ok,
+			error: String(backupImport.error || ""),
+			archiveName: String(backupImport.archiveName || ""),
+			manifest: backupImport.ok ? backupImport.manifest : null
+		};
+		return JSON.stringify(out);
+	}
+
+	function backupImportTakeFile(path) {
+		var key = String(path || "");
+		if (!backupImport.files.has(key)) return null;
+		var bytes = backupImport.files.get(key);
+		backupImport.files.delete(key);
+		return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 	}
 
 	// ---- IndexedDB probe (Phase 1) ----------------------------------------
@@ -1214,6 +1666,7 @@
 			optionDefinitions: [],
 			optionsChangedCount: 0,
 			frameSlot: null,
+			lastFlashMetric: { frame: -1, mean_luma: 0, bright_area: 0, red_area: 0 },
 			stateResults: new Map(),
 			thumbResults: new Map(),
 			sramReadResults: new Map(),
@@ -1403,11 +1856,21 @@
 				{
 					var fnow = performance.now();
 					var delayMs = s.audioMode === "web_audio" ? framesDueForSync(s) : 0;
+					var flash = msg.flash && typeof msg.flash === "object" ? msg.flash : null;
+					if (flash) {
+						s.lastFlashMetric = {
+							frame: Number(flash.frame) | 0,
+							mean_luma: Number(flash.mean_luma) || 0,
+							bright_area: Number(flash.bright_area) || 0,
+							red_area: Number(flash.red_area) || 0
+						};
+					}
 					var pending = {
 						width: Number(msg.width) | 0,
 						height: Number(msg.height) | 0,
 						serial: Number(msg.serial) >>> 0,
 						buffer: msg.data,
+						flash: flash,
 						dueAt: fnow + delayMs
 					};
 					if (delayMs <= 0.5) {
@@ -1588,6 +2051,9 @@
 		}
 		if (msg.type === "set_option") s.optionsChangedCount += 1;
 		if (msg.type === "clear_input") s.inputMask = 0;
+		if (msg.type === "flash_reset") {
+			s.lastFlashMetric = { frame: -1, mean_luma: 0, bright_area: 0, red_area: 0 };
+		}
 		return JSON.stringify({ ok: true });
 	}
 
@@ -1647,11 +2113,12 @@
 
 	function getFrameMeta() {
 		var s = currentSession();
-		if (!s) return JSON.stringify({ available: false, width: 0, height: 0, serial: 0 });
+		if (!s) return JSON.stringify({ available: false, width: 0, height: 0, serial: 0, flash: null });
 		promotePendingFrame(s, performance.now());
-		if (!s.frameSlot) return JSON.stringify({ available: false, width: 0, height: 0, serial: 0 });
+		if (!s.frameSlot) return JSON.stringify({ available: false, width: 0, height: 0, serial: 0, flash: null });
 		return JSON.stringify({
-			available: true, width: s.frameSlot.width, height: s.frameSlot.height, serial: s.frameSlot.serial
+			available: true, width: s.frameSlot.width, height: s.frameSlot.height, serial: s.frameSlot.serial,
+			flash: s.frameSlot.flash || null
 		});
 	}
 
@@ -1832,7 +2299,11 @@
 			worker_errors: s ? s.errors.length : 0,
 			input_mask: s ? (s.inputMask || 0) : 0,
 			input_events: s ? (s.inputEvents || 0) : 0,
-			fast_forward: !!(s && s.fastForward)
+			fast_forward: !!(s && s.fastForward),
+			flash_metric_frame: s && s.lastFlashMetric ? s.lastFlashMetric.frame : -1,
+			flash_mean_luma: s && s.lastFlashMetric ? s.lastFlashMetric.mean_luma : 0,
+			flash_bright_area: s && s.lastFlashMetric ? s.lastFlashMetric.bright_area : 0,
+			flash_red_area: s && s.lastFlashMetric ? s.lastFlashMetric.red_area : 0
 		};
 		return out;
 	};
@@ -1973,6 +2444,16 @@
 		// storage
 		getStorageEstimate: getStorageEstimate,
 		requestPersist: function () { requestPersistAsync(); return JSON.stringify({ ok: true }); },
+
+		// save backup export / import
+		backupExportBegin: backupExportBegin,
+		backupExportAddB64: backupExportAddB64,
+		backupExportFinish: backupExportFinish,
+		backupExportStatus: backupExportStatus,
+		pickBackupFile: pickBackupFile,
+		backupImportStatus: backupImportStatus,
+		backupImportTakeFile: backupImportTakeFile,
+		backupImportDiscard: backupImportDiscard,
 
 		// probe (Phase 1)
 		putProbe: putProbe,

@@ -423,9 +423,14 @@ Save states / rewind / SRAM:
   since last call (SessionBridge prints them every 30 polls; keep it quiet).
 - `drain_rumble_events() -> Array` - empty array in v1.
 
+Frame metric:
+- `get_flash_metric() -> Dictionary` -> `{frame, mean_luma, bright_area,
+  red_area}` from the newest frame presented by `poll_video()` (the worker
+  computes it with `web/flash_metric.js` and attaches it to each `frame`
+  message so the bridge delay queue keeps metric and video aligned).
+  `reset_flash_metric()` clears the cache and sends worker `flash_reset`.
+
 Stubs required because copied Player/SessionBridge code still calls them:
-- `get_flash_metric() -> Dictionary` -> `{ "frame": -1 }` and
-  `reset_flash_metric()` no-op (Flash Guard stays at exposure 1.0 / bypassed).
 - `apply_cheats(codes: PackedStringArray)` no-op; `supports_cheats() -> bool`
   false; `has_disk_control() -> bool` false; `get_disk_control_info() -> {}`;
   `disk_set_index(index) -> Error` / `disk_set_ejected(ejected) -> Error`
@@ -489,6 +494,7 @@ Main -> Worker:
 | `rewind_clear` | - | clear ring |
 | `rewind_thumbnail` | `frame` | reply `rewind_thumbnail {frame, width, height, data}` or `{frame, found:false}` |
 | `flush_sram` | - | reply `sram {data}` if non-empty |
+| `flash_reset` | - | reset the worker FlashMetric history/frame counter (state load, rewind, reset, mode change) |
 | `stop` | - | `_mimi_core_deinit`, then `self.close()`; main also terminates worker |
 
 Worker -> Main:
@@ -497,7 +503,7 @@ Worker -> Main:
 | --- | --- | --- |
 | `started` | `sampleRate`, `fps`, `width`, `height`, `maxWidth`, `maxHeight`, `aspectRatio`, `systemName`, `systemVersion`, `options` (definitions array), `capabilities`, `frameSerial` | Options definitions captured from env callbacks; registry sanitized. |
 | `start_error` | `message` | Startup failed (bad core/ROM/unsupported format). |
-| `frame` | `width`, `height`, `serial`, `data` (ArrayBuffer RGBA8, transfer) | At most one per tick (newest frame). Bridge keeps only the latest unconsumed frame. |
+| `frame` | `width`, `height`, `serial`, `flash` (`{frame, mean_luma, bright_area, red_area}`), `data` (ArrayBuffer RGBA8, transfer) | At most one per tick (newest frame). Bridge keeps only the latest unconsumed frame; its queued slot carries the matching `flash` metric for `getFrameMeta().flash`. |
 | `audio` | `frames` (stereo frames), `data` (ArrayBuffer Int16 interleaved L,R, transfer) | Batch >= ~512 stereo frames or end of tick. |
 | `state_data` | `id`, `data` (ArrayBuffer) | Bridge stores result for WebHost to pull and write. |
 | `state_loaded` | `id`, `ok`, `error` | result of unserialize / rewind_load |
@@ -808,6 +814,9 @@ help copy:
 - TOUCH CONTROLS (`auto|on|off`), TOUCH OPACITY (30..100), TOUCH SCALE
   (80..130), TOUCH HAPTICS (bool). Add to `Config` with validation/defaults and
   tests. Defaults: opacity 65, scale 100, haptics true.
+- FLASH PROTECTION (`Config.flash_guard`: `off|standard|strong`, default
+  `standard`; per-game inherit/override in ShaderPanel via
+  `Config.shader_profiles[key].flash_guard`).
 - CORE OPTIONS (per core id, showing cached definitions; if no cache exists
   yet, a localized hint that launching a game once loads them).
 - CONTROLLER MAPPING (physical gamepads; reuse `controller_settings.gd` and
@@ -815,8 +824,12 @@ help copy:
 - SHADERS (existing default shader editor, scaler default `none`).
 - GAMES: ADD GAMES (file picker), MANAGE GAMES (list with size, delete with
   `ConfirmModal`), STORAGE (usage/quota + persistence status; button to
-  request persistent storage if not granted). Optional if time: export/import
-  saves.
+  request persistent storage if not granted), EXPORT SAVES and IMPORT SAVES
+  (ZIP with `mimi-backup.json`, `saves/<romId>.srm`,
+  `states/<romId>/slotN.state|.png`; import matches installed games by ROM
+  SHA-256, previews new/replaced counts in `ConfirmModal` and only writes on
+  confirm; see `src/ui/models/save_backup.gd`,
+  `src/core/save_backup_service.gd`, `web/mimi_bridge.js` backup hooks).
 - INSTALL APP (when `beforeinstallprompt` was captured; otherwise localized
   hint to use Chrome's "Add to Home screen"), UPDATE APP (visible when
   `JavaScriptBridge.pwa_needs_update()` is true; calls `pwa_update()`).
@@ -922,15 +935,22 @@ the title-card style with transparent-background-free normal cards).
   error codes/keys to localized messages where possible; fall back to showing
   the raw diagnostic on a second line.
 
-### 7.6 Shaders (kept, low priority)
+### 7.6 Shaders / Flash Guard
 
 Keep the shader library/pipeline (`shader_library.gd`, `game_post_process.gd`,
-`shader_panel.gd`, `GamePostProcess` in App) if porting is cheap; set default
-scaler to `none` ("No shaders") so WebGL performance is untouched by default
-and Flash Guard stays bypassed while exposure is 1.0. Flash metric is a
-neutral stub on web (no Flash Guard effect in v1). If the post-process chain
-breaks on WebGL/Android, disable the chain on web (default none, hide/disable
-shader editor) and document it - gameplay stability comes first.
+`shader_panel.gd`, `GamePostProcess` in App); default scaler is `none`
+("No shaders") so plain video costs no scaler pass. Flash Guard is fully
+implemented on web: `web/flash_metric.js` runs Mimi's 32x18 squared-luma /
+saturated-red metric in the worker for every frame, the metric travels with
+the frame through the bridge delay queue, `WebHost.get_flash_metric()` exposes
+it, and `Player._update_flash_guard()` feeds `FlashGuard.on_metric()` into
+`App.set_game_flash_exposure()` -> `GamePostProcess.set_exposure()`. The
+guard pass stays unbuilt/bypassed while exposure is 1.0 or mode is `off`.
+Reset guard + worker metric on state load, rewind restore, reset, guard-mode
+change and exit; scaler/effect changes keep the current envelope (avoids a
+one-frame brightening when toggling shaders on a paused frame). If the chain
+breaks on a WebGL/Android device, document it instead of silently disabling
+Protección de destellos for users who rely on it.
 
 ---
 
@@ -1209,12 +1229,22 @@ spec above. They are authoritative over the earlier sections when they differ.
   also sanitizes to `none` (previously a missing `scaler.id` defaulted to
   `nearest`, so the in-game panel showed "Vecino más cercano" on first open);
   `_same_as_default()` treats `none`/`nearest` with no effects as default.
-  `layers_for` still appends the fixed Flash Guard pass, which
-  `GamePostProcess` leaves unbuilt while exposure is 1.0.
-  `WebHost.get_flash_metric()` returns `{frame: -1}` so Flash Guard stays
-  bypassed. Verified on WebGL2 (`tests/e2e/media_settings.mjs`): paused frame
-  changes for bilinear/sharp/scale2x and returns byte-identical on "No
-  shaders".
+  `layers_for` appends the fixed Flash Guard pass unless the effective mode is
+  `off`; `GamePostProcess` leaves it unbuilt while exposure is 1.0 and reuses
+  it once dimmed.
+- Follow-up 37 wires the real metric: `web/flash_metric.js` (32x18, 2x2
+  samples/cell, squared sRGB linear luma, saturated red, 0.08 rise thresholds)
+  runs in `mimi_worker.js` on the frame heap pointer and rides each `frame`
+  message; `WebHost.poll_video()` stores the presented frame's metric and
+  `Player` updates `FlashGuard`/`App` exposure; `reset_flash_metric` sends
+  `flash_reset` on state load/rewind/reset/mode change/exit. Settings has a
+  Flash protection row (Off/Standard/Strong, default Standard) and ShaderPanel
+  keeps the per-game inherit/override row. Verified on WebGL2:
+  `tests/web/node/flash_metric.mjs` 13/13, `tests/e2e/flash_guard.mjs` 23/23
+  (real synthetic-GB palette flash dims Strong exposure and reaches the App
+  post-process; Off stays 1.0/bypassed), and `tests/e2e/media_settings.mjs`
+  (paused frame still changes for bilinear/scale2x and returns byte-identical
+  on "No shaders" because scaler changes no longer reset the envelope).
 
 ### Touch-first UI
 - `TouchLayout` (`src/ui/models/touch_layout.gd`) + `PlayerLayout`
@@ -1504,3 +1534,46 @@ video delay 234.2 ms, residual 20 ms), `phone_responsive` 35/35,
   `/source/mimi-nano-source-5b945aaa710f.tar.gz`; `phone_responsive.mjs`
   covers on-device Settings drag/fling, bottom-sheet selection, picker edge
   close and Settings edge back. See `docs/android-test.md`.
+
+## Follow-up 37 - save export/import and real Flash Guard metric (2026-12-29)
+
+- **Save backups:** `src/ui/models/save_backup.gd` (pure manifest validation,
+  canonical archive paths, imported-game matching by ROM SHA-256, new/replaced
+  counts, slot metadata merge, dated filename) plus
+  `src/core/save_backup_service.gd` (collect `user://saves/<id>.srm` + state
+  slots/thumbnails, stage base64 entries through `MimiBridge.backupExport*`,
+  take extracted import buffers through `MimiBridge.backupImportTakeFile`,
+  write via `Storage` and `StateStore` under local game keys, sync IDBFS).
+  `web/mimi_bridge.js` builds/downloads a stored ZIP
+  (`MimiNano-Saves-YYYYMMDD-HHMM.zip`) and parses picked backup ZIPs with
+  manifest/path/duplicate/encryption/method/CRC/size/cap checks (256 MiB
+  archive+uncompressed cap, 32 MiB per file, 4 MiB thumbnails, 4096 entries).
+  Settings adds EXPORT SAVES and IMPORT SAVES: import previews matched/
+  skipped games and new/replaced saves/states in `ConfirmModal`, cancels
+  without writing, and discards pending data on cancel/error. No ROM, config
+  or core files are included. Strings are localized en/es_MX; new rows keep
+  52-56 px touch targets, gesture scrolling and keyboard/gamepad focus.
+- **Flash Guard:** `web/flash_metric.js` mirrors Mimi's native `FlashMetric`
+  (32x18, 2x2 samples/cell, squared sRGB linear luma, saturated red, 0.08
+  rise thresholds) and is loaded with `importScripts` by `mimi_worker.js`;
+  the worker computes it on the frame heap offset and attaches `flash` to
+  each `frame` message, so the bridge's delayed frame queue carries the
+  matching metric. `WebHost` stores the presented metric
+  (`get_flash_metric`/`reset_flash_metric` + worker `flash_reset`), `Player`
+  feeds it to `FlashGuard` and applies gain via the existing
+  `flash_exposure_apply` -> `GamePostProcess.set_exposure`, resetting on
+  state load/rewind/reset/guard-mode change/exit. Settings adds Flash
+  protection (Off/Standard/Strong, default Standard; bottom-sheet picker on
+  touch); per-game inherit/override remains in ShaderPanel. Scaler/effect
+  changes keep the current envelope (no one-frame brightening of paused
+  frames). `scripts/post_export.mjs` copies/precaches `flash_metric.js`.
+- **Verification:** `scripts/test_all.ps1` ALL SUITES PASSED: `run_tests`
+  402 checks (new SaveBackup/FlashGuard checks), `flash_metric` 13/13, core
+  smoke 4/4, `pwa_smoke` 32, `slice_gb` 26, `library_flow` 46, `touch_flow`
+  26, `android_polish` 35, `error_flows` 16, `stress` 10, `media_settings`
+  11, `settings_touch` 48, new `flash_guard` 23/23, new `save_backup` 46/46
+  (real download/FileChooser: export manifest+SRAM+state+PNG, preview
+  replace/new counts, cancel, confirm restore SRAM/state after relaunch,
+  fresh-profile new import with a renamed ROM file, invalid ZIP rejected),
+  `responsive_flow` 80, `touch_home` 33, `transport_flow` 27,
+  `core_matrix` 76.

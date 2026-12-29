@@ -354,7 +354,7 @@ async function main() {
 		checks.equal(cur.screen, "home", "home after exiting the second game");
 		await page.keyboard.press("v"); // mimi_y = Settings
 		await waitForSnapshot(page, (s) => s.screen === "settings", 8000, "settings opened");
-		for (let i = 0; i < 12; i++) {
+		for (let i = 0; i < 13; i++) {
 			await page.keyboard.press("ArrowDown");
 			await sleep(70);
 		}

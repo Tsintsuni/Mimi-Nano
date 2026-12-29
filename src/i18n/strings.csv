@@ -264,3 +264,21 @@ home.sheet_play,Play,Jugar
 home.sheet_favorite_add,Add to favorites,Añadir a favoritos
 home.sheet_favorite_remove,Remove from favorites,Quitar de favoritos
 home.sheet_cancel,Cancel,Cancelar
+settings.flash_guard,Flash protection,Protección de destellos
+settings.flash_guard_help,Limit sudden bright flashes,Limita destellos repentinos
+settings.export_saves,Export saves,Exportar partidas
+settings.export_saves_help,Download saves and states as a ZIP,Descarga partidas y estados en un ZIP
+settings.import_saves,Import saves,Importar partidas
+settings.import_saves_help,Restore saves and states from a ZIP,Restaura partidas y estados desde un ZIP
+settings.export_done,Backup exported (%d game(s)),Copia exportada (%d juego(s))
+settings.export_none,No saves or states to export,No hay partidas ni estados para exportar
+settings.export_failed,Could not export saves,No se pudieron exportar las partidas
+settings.import_choose,Choose a backup ZIP,Elige un ZIP de copia
+settings.import_invalid,Invalid or unsupported backup,Copia no válida o no compatible
+settings.import_no_match,No game in this backup is installed,Ningún juego de esta copia está instalado
+settings.import_done,"Restored %d game(s): %d save(s), %d state(s)","Restaurados %d juego(s): %d partida(s), %d estado(s)"
+settings.import_failed,Could not restore the backup,No se pudo restaurar la copia
+settings.import_cancelled,Import cancelled,Importación cancelada
+confirm.import_title,Import saves?,¿Importar partidas?
+confirm.import_body,"Games: %d matched, %d skipped. Saves: %d new, %d replaced. States: %d new, %d replaced.","Juegos: %d coinciden, %d omitidos. Partidas: %d nuevas, %d reemplazadas. Estados: %d nuevos, %d reemplazados."
+confirm.import_confirm,Import,Importar

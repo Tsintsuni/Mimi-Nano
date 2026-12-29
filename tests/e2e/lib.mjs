@@ -81,7 +81,7 @@ export async function newContext(browser, opts = {}) {
 		hasTouch: mobile,
 		isMobile: mobile,
 		locale: opts.locale || "en-US",
-		acceptDownloads: false,
+		acceptDownloads: opts.acceptDownloads === true,
 		serviceWorkers: opts.serviceWorkers || "allow"
 	});
 	return context;
