@@ -61,6 +61,17 @@ if (fs.existsSync(path.join(webSrc, "icons"))) {
 if (fs.existsSync(path.join(webSrc, "offline.html"))) {
 	copyFile(path.join(webSrc, "offline.html"), path.join(webDir, "offline.html"));
 }
+// Public license page and full third-party license texts (GPL/MPL/Snes9x/OFL/
+// Godot notices) shipped with every build; linked from Settings -> About.
+if (fs.existsSync(path.join(webSrc, "licenses.html"))) {
+	copyFile(path.join(webSrc, "licenses.html"), path.join(webDir, "licenses.html"));
+}
+const licensesSrc = path.join(webSrc, "licenses");
+if (fs.existsSync(licensesSrc)) {
+	for (const name of fs.readdirSync(licensesSrc)) {
+		if (name.endsWith(".txt")) copyFile(path.join(licensesSrc, name), path.join(webDir, "licenses", name));
+	}
+}
 
 // ---- 3. Copy core modules ------------------------------------------------
 const precacheCores = [];
@@ -114,6 +125,9 @@ if (!/name="google"/.test(html)) {
 	html = html.replace("</head>", '<meta name="google" content="notranslate">' + "</head>");
 }
 if (!/viewport-fit=cover/.test(html)) fail("index.html viewport meta lacks viewport-fit=cover");
+// Spanish (Mexico) is the default UI language; keep the document language in
+// sync so accessibility tools, hyphenation and Chrome behave accordingly.
+html = html.replace(/<html\s+lang="[^"]*"/, '<html lang="es-MX"');
 fs.writeFileSync(path.join(webDir, "index.html"), html);
 
 // ---- 5. Patch manifest ---------------------------------------------------
@@ -131,7 +145,7 @@ manifest.orientation = "any";
 manifest.theme_color = "#ff8a2b";
 manifest.background_color = "#12141c";
 manifest.description = "Mimi Nano - a lightweight web libretro frontend (NES, SNES, GB/GBC, GBA).";
-manifest.lang = "en";
+manifest.lang = "es-MX";
 manifest.categories = ["games", "entertainment"];
 const icons = Array.isArray(manifest.icons) ? manifest.icons : [];
 const ensureIcon = (src, sizes, purpose) => {
@@ -198,6 +212,13 @@ for (const f of [...optSet]) {
 for (const f of runtimeFiles) precacheSet.add(f);
 if (fs.existsSync(path.join(webDir, "mimi_worker.js"))) precacheSet.add("mimi_worker.js");
 if (fs.existsSync(path.join(webDir, "offline.html"))) precacheSet.add("offline.html");
+if (fs.existsSync(path.join(webDir, "licenses.html"))) precacheSet.add("licenses.html");
+for (const f of [...precacheSet, ...optSet]) {
+	if (!f.startsWith("licenses/") && fs.existsSync(path.join(webDir, f))) precacheSet.add(f);
+}
+for (const name of fs.existsSync(path.join(webDir, "licenses")) ? fs.readdirSync(path.join(webDir, "licenses")) : []) {
+	if (name.endsWith(".txt")) precacheSet.add("licenses/" + name);
+}
 for (const name of fs.existsSync(path.join(webDir, "icons")) ? fs.readdirSync(path.join(webDir, "icons")) : []) {
 	if (name.endsWith(".png") || name.endsWith(".svg")) precacheSet.add("icons/" + name);
 }
