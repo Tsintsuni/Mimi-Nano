@@ -33,11 +33,9 @@ home.no_recent,No recent games. Play a game to see it here.,Sin juegos recientes
 home.no_favorites,No favorite games. Press X on a game to add it.,Sin juegos favoritos. Presiona X sobre un juego para añadirlo.
 home.recent_count,%d recent,%d recientes
 home.favorite_count,%d favorites,%d favoritos
-home.favorite_meta,Favorite - %s,Favorito - %s
 home.favorite_added,Added to favorites,Añadido a favoritos
 home.favorite_removed,Removed from favorites,Eliminado de favoritos
 home.favorite_badge,Fav,Fav
-home.recent_meta,%s - %s,%s - %s
 home.recent_missing,Game file not found: %s,Archivo de juego no encontrado: %s
 settings.title,Settings,Ajustes
 settings.language,Language,Idioma
@@ -256,3 +254,13 @@ core_options.no_cache_short,launch once,lanzar una vez
 core_options.launch_once,Launch a game with %s once to load its options,Inicia un juego con %s una vez para cargar sus opciones
 confirm.delete_game_title,Delete game?,¿Eliminar juego?
 confirm.delete_game_body,Delete %s with its saves and save states?,¿Eliminar %s con sus partidas y estados guardados?
+touch.menu,MENU,MENÚ
+touch.select,SEL,SEL
+touch.start,START,INICIO
+touch.rewind,REWIND,REBOBINAR
+touch.fast_forward,FAST FWD,AV. RÁPIDO
+home.add_short,Add,Agregar
+home.sheet_play,Play,Jugar
+home.sheet_favorite_add,Add to favorites,Añadir a favoritos
+home.sheet_favorite_remove,Remove from favorites,Quitar de favoritos
+home.sheet_cancel,Cancel,Cancelar

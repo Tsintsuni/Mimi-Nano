@@ -135,10 +135,6 @@ static func _build_landscape(buttons: Array, sys: String, scale: float, size: Ve
 	var right_x := size.x - float(insets["right"]) - LANDSCAPE_MARGIN_X
 	var top_y := float(insets["top"]) + LANDSCAPE_MARGIN_TOP
 	var bottom_y := size.y - float(insets["bottom"]) - LANDSCAPE_MARGIN_BOTTOM
-	var pause_size := Vector2(
-		clampf(roundf(LANDSCAPE_PAUSE.x * minf(scale, 1.15)), 76.0, 120.0),
-		clampf(roundf(LANDSCAPE_PAUSE.y * minf(scale, 1.15)), 48.0, 60.0)
-	)
 	var pill_h := clampf(roundf(PILL_HEIGHT_LANDSCAPE * minf(scale, 1.15)), 48.0, 60.0)
 	var select_w := maxf(64.0, SELECT_WIDTH)
 	var start_w := maxf(56.0, START_WIDTH)
@@ -151,7 +147,40 @@ static func _build_landscape(buttons: Array, sys: String, scale: float, size: Ve
 	# Shoulders sit in the top corners on SNES / GBA.
 	var shoulder_w := clampf(roundf(116.0 * scale), 96.0, 168.0)
 	var shoulder_h := SHOULDER_HEIGHT
-	var top_limit := top_y + (shoulder_h + 8.0 if has_shoulders else 0.0)
+	if has_shoulders:
+		buttons.append(_button("l", "shoulder", RETRO_L, "L", Rect2(left_x, top_y, shoulder_w, shoulder_h)))
+		buttons.append(_button("r", "shoulder", RETRO_R, "R", Rect2(right_x - shoulder_w, top_y, shoulder_w, shoulder_h)))
+
+	# Transport dock: [REWIND] [MENU] [FAST FORWARD] centered at the top,
+	# deliberately far from the D-pad/face clusters so it is hard to hit by
+	# accident. On very narrow safe areas it moves below the shoulders.
+	var t_gap := 6.0
+	var t_h := clampf(roundf(48.0 * minf(scale, 1.15)), 48.0, 56.0)
+	var t_w := clampf(roundf(100.0 * minf(scale, 1.15)), 48.0, 112.0)
+	var full_avail := right_x - left_x
+	var max_w_full := floorf((full_avail - t_gap * 2.0) / 3.0)
+	t_w = minf(t_w, maxf(MIN_BUTTON, max_w_full))
+	var t_top := top_y
+	if has_shoulders:
+		var between := (right_x - shoulder_w) - (left_x + shoulder_w) - 16.0
+		var between_w := floorf((between - t_gap * 2.0) / 3.0)
+		if between_w < t_w + 2.0:
+			# Not enough room between the shoulder bars at this width/scale:
+			# use a second row instead of crowding or overlapping them.
+			t_w = minf(t_w, maxf(MIN_BUTTON, max_w_full))
+			t_top = top_y + shoulder_h + 8.0
+	var t_total := t_w * 3.0 + t_gap * 2.0
+	var t_x := (left_x + right_x) * 0.5 - t_total * 0.5
+	buttons.append(_button("rewind", "transport", -1, "REWIND", Rect2(t_x, t_top, t_w, t_h)))
+	buttons.append(_button("pause", "transport", -1, "MENU", Rect2(t_x + t_w + t_gap, t_top, t_w, t_h)))
+	buttons.append(_button("fast_forward", "transport", -1, "FF", Rect2(t_x + (t_w + t_gap) * 2.0, t_top, t_w, t_h)))
+	_set_label_key(buttons, "rewind", "touch.rewind")
+	_set_label_key(buttons, "pause", "touch.menu")
+	_set_label_key(buttons, "fast_forward", "touch.fast_forward")
+
+	var top_limit := t_top + t_h + 8.0
+	if has_shoulders:
+		top_limit = maxf(top_limit, top_y + shoulder_h + 8.0)
 
 	# D-pad cell: base 64 scaled, clamped by vertical room below shoulders and
 	# by horizontal room left of the centered pills.
@@ -196,13 +225,10 @@ static func _build_landscape(buttons: Array, sys: String, scale: float, size: Ve
 		buttons.append(_button("b", "face", RETRO_B, "B", Rect2(bx, by, fsize, fsize)))
 		buttons.append(_button("a", "face", RETRO_A, "A", Rect2(ax, ay, fsize, fsize)))
 
-	if has_shoulders:
-		buttons.append(_button("l", "shoulder", RETRO_L, "L", Rect2(left_x, top_y, shoulder_w, shoulder_h)))
-		buttons.append(_button("r", "shoulder", RETRO_R, "R", Rect2(right_x - shoulder_w, top_y, shoulder_w, shoulder_h)))
-
-	buttons.append(_button("pause", "pause", -1, "MENU", Rect2((size.x - pause_size.x) * 0.5, top_y, pause_size.x, pause_size.y)))
 	buttons.append(_button("select", "meta", RETRO_SELECT, "SEL", Rect2(pills_x, pills_y, select_w, pill_h)))
 	buttons.append(_button("start", "meta", RETRO_START, "START", Rect2(pills_x + select_w + pill_gap, pills_y, start_w, pill_h)))
+	_set_label_key(buttons, "select", "touch.select")
+	_set_label_key(buttons, "start", "touch.start")
 
 
 ## ---- portrait deck -----------------------------------------------------------
@@ -220,11 +246,29 @@ static func _build_portrait(buttons: Array, sys: String, scale: float, size: Vec
 	var deck_top := deck.position.y + 8.0
 	var deck_bottom := deck.position.y + deck.size.y - 10.0
 
-	var pause_size := Vector2(
-		clampf(roundf(PORTRAIT_PAUSE.x * minf(scale, 1.2)), 92.0, 140.0),
-		clampf(roundf(PORTRAIT_PAUSE.y * minf(scale, 1.2)), 48.0, 64.0)
-	)
-	var top_row_h := maxf(pause_size.y, SHOULDER_HEIGHT)
+	var t_gap := 8.0
+	var transport_h := clampf(roundf(52.0 * minf(scale, 1.15)), 48.0, 60.0)
+	var transport_w := floorf((deck_w - t_gap * 2.0) / 3.0)
+	transport_w = clampf(transport_w, 48.0, 132.0)
+	var transport_x := deck_left + (deck_w - (transport_w * 3.0 + t_gap * 2.0)) * 0.5
+	buttons.append(_button("rewind", "transport", -1, "REWIND", Rect2(transport_x, deck_top, transport_w, transport_h)))
+	buttons.append(_button("pause", "transport", -1, "MENU", Rect2(transport_x + transport_w + t_gap, deck_top, transport_w, transport_h)))
+	buttons.append(_button("fast_forward", "transport", -1, "FF", Rect2(transport_x + (transport_w + t_gap) * 2.0, deck_top, transport_w, transport_h)))
+	_set_label_key(buttons, "rewind", "touch.rewind")
+	_set_label_key(buttons, "pause", "touch.menu")
+	_set_label_key(buttons, "fast_forward", "touch.fast_forward")
+
+	var top_block_bottom := deck_top + transport_h
+	if has_shoulders:
+		# Shoulders get their own row under the transport dock so they are not
+		# adjacent to REWIND / FAST FORWARD.
+		var sh_gap := 8.0
+		var sh_y := deck_top + transport_h + sh_gap
+		var sh_h := clampf(SHOULDER_HEIGHT, 44.0, 52.0)
+		var sh_w := floorf((deck_w - 12.0) / 2.0)
+		buttons.append(_button("l", "shoulder", RETRO_L, "L", Rect2(deck_left, sh_y, sh_w, sh_h)))
+		buttons.append(_button("r", "shoulder", RETRO_R, "R", Rect2(deck_right - sh_w, sh_y, sh_w, sh_h)))
+		top_block_bottom = sh_y + sh_h
 	var pill_h := clampf(roundf(PILL_HEIGHT_PORTRAIT * minf(scale, 1.15)), 52.0, 64.0)
 	var pill_w := clampf(roundf(PORTRAIT_PILL_WIDTH * minf(scale, 1.15)), 104.0, 170.0)
 	var pill_gap := 16.0
@@ -234,7 +278,10 @@ static func _build_portrait(buttons: Array, sys: String, scale: float, size: Vec
 	var pills_x := (size.x - pills_total) * 0.5
 	var pills_y := deck_bottom - pill_h
 
-	var cluster_top := deck_top + top_row_h + 12.0
+	# Keep a clear vertical gap between the transport/shoulders and the
+	# gameplay clusters below (>= 40 px on the phone so an accidental slide
+	# from the transport dock does not press D-pad/A/B).
+	var cluster_top := top_block_bottom + 20.0
 	var cluster_bottom := pills_y - 12.0
 	var cluster_h := maxf(80.0, cluster_bottom - cluster_top)
 	var cluster_mid := (cluster_top + cluster_bottom) * 0.5
@@ -279,21 +326,18 @@ static func _build_portrait(buttons: Array, sys: String, scale: float, size: Vec
 		buttons.append(_button("b", "face", RETRO_B, "B", Rect2(bx, by, fsize, fsize)))
 		buttons.append(_button("a", "face", RETRO_A, "A", Rect2(ax, ay, fsize, fsize)))
 
-	# Top row: MENU centered, shoulder bars left/right on SNES/GBA.
-	var pause_x := (size.x - pause_size.x) * 0.5
-	buttons.append(_button("pause", "pause", -1, "MENU", Rect2(pause_x, deck_top, pause_size.x, pause_size.y)))
-	if has_shoulders:
-		var sh_w := clampf(roundf((deck_w - pause_size.x - 24.0) * 0.5), 84.0, 160.0)
-		var sh_w_max := floorf((deck_w - pause_size.x - 24.0) * 0.5)
-		if sh_w_max > 0.0:
-			sh_w = minf(sh_w, sh_w_max)
-		sh_w = maxf(sh_w, 56.0)
-		var sh_h := clampf(SHOULDER_HEIGHT, 44.0, maxf(44.0, pause_size.y))
-		buttons.append(_button("l", "shoulder", RETRO_L, "L", Rect2(deck_left, deck_top, sh_w, sh_h)))
-		buttons.append(_button("r", "shoulder", RETRO_R, "R", Rect2(deck_right - sh_w, deck_top, sh_w, sh_h)))
-
 	buttons.append(_button("select", "meta", RETRO_SELECT, "SEL", Rect2(pills_x, pills_y, pill_w, pill_h)))
 	buttons.append(_button("start", "meta", RETRO_START, "START", Rect2(pills_x + pill_w + pill_gap, pills_y, pill_w, pill_h)))
+	_set_label_key(buttons, "select", "touch.select")
+	_set_label_key(buttons, "start", "touch.start")
+
+
+static func _set_label_key(buttons: Array, id: String, key: String) -> void:
+	for raw: Variant in buttons:
+		var button: Dictionary = raw
+		if str(button.get("id", "")) == id:
+			button["label_key"] = key
+			return
 
 
 static func hit_test(buttons: Array, pos: Vector2) -> int:

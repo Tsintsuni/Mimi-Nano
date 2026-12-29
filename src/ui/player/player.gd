@@ -59,6 +59,8 @@ var _onboarding_frames := 0
 var _core_message_frames := 0
 var _game_profile := ControllerBindings.PROFILE_DEFAULT
 var _fast_forward_toggle := false
+var _touch_ff_held := false
+var _touch_rewind_held := false
 var _escape_combo_down := false
 var _pending_confirm: Callable
 var _game_key := ""
@@ -385,6 +387,7 @@ func _notification(what: int) -> void:
 			_bridge.clear_input_cache()
 		if host != null:
 			_set_fast_forward_toggle(false)
+			_cancel_touch_transport()
 		if _touch_gamepad != null:
 			_touch_gamepad.reset_state()
 
@@ -495,6 +498,7 @@ func on_app_hidden() -> void:
 	if not host.is_running():
 		return
 	_set_fast_forward_toggle(false)
+	_cancel_touch_transport()
 	if not _bridge.is_paused():
 		if not _is_any_modal_visible():
 			_open_overlay()
@@ -506,6 +510,7 @@ func on_app_hidden() -> void:
 
 func _exit_tree() -> void:
 	_clear_game_video()
+	_cancel_touch_transport()
 	if _touch_gamepad != null:
 		_touch_gamepad.reset_state()
 	if audio_player != null:
@@ -547,6 +552,8 @@ func _build_touch_gamepad() -> void:
 		# Fallback when no system name was passed: infer from the core base.
 		_touch_gamepad.set_system("NES" if core_path.contains("nestopia") else ("SNES" if core_path.contains("snes9x") else ("Game Boy Advance" if core_path.contains("mgba") else "Game Boy")))
 	_touch_gamepad.pause_requested.connect(_on_touch_pause_requested)
+	_touch_gamepad.transport_pressed.connect(_on_touch_transport_pressed)
+	_touch_gamepad.transport_released.connect(_on_touch_transport_released)
 
 
 func _build_pause_menu() -> void:
@@ -763,10 +770,57 @@ func _set_fast_forward_toggle(enabled: bool) -> void:
 		_pause_menu.set_fast_forward(enabled)
 
 
+func _cancel_touch_transport() -> void:
+	_touch_ff_held = false
+	if _touch_rewind_held:
+		_touch_rewind_held = false
+		if host != null:
+			host.stop_rewind()
+
+
+func _on_touch_transport_pressed(action: String) -> void:
+	if host == null or not host.is_running() or host.is_paused() or _is_any_modal_visible():
+		return
+	if action == "fast_forward":
+		if _touch_rewind_held or host.is_rewinding():
+			return
+		_touch_ff_held = true
+		host.set_fast_forward(true)
+	elif action == "rewind":
+		if _touch_rewind_held:
+			return
+		# Rewind and fast-forward are mutually exclusive; holding rewind
+		# always returns to normal speed before scrubbing backwards.
+		_touch_ff_held = false
+		if _fast_forward_toggle or host.is_fast_forward():
+			_fast_forward_toggle = false
+			if _pause_menu != null:
+				_pause_menu.set_fast_forward(false)
+			host.set_fast_forward(false)
+		_touch_rewind_held = true
+		if not host.start_rewind():
+			_touch_rewind_held = false
+
+
+func _on_touch_transport_released(action: String) -> void:
+	if action == "fast_forward":
+		if not _touch_ff_held:
+			return
+		_touch_ff_held = false
+		if host != null:
+			host.set_fast_forward(_fast_forward_toggle and not host.is_paused() and not _is_any_modal_visible())
+	elif action == "rewind":
+		if not _touch_rewind_held:
+			return
+		_touch_rewind_held = false
+		if host != null:
+			host.stop_rewind()
+
+
 func _update_fast_forward() -> void:
 	if host == null:
 		return
-	var want := _fast_forward_toggle and not host.is_paused() and not _is_any_modal_visible()
+	var want := (_fast_forward_toggle or _touch_ff_held) and not _touch_rewind_held and not host.is_paused() and not _is_any_modal_visible()
 	if host.is_fast_forward() != want:
 		host.set_fast_forward(want)
 
@@ -820,9 +874,12 @@ func _show_onboarding_hint_once(mark_seen: bool = true) -> void:
 func _open_overlay() -> void:
 	if _is_any_modal_visible():
 		return
+	_touch_ff_held = false
+	_touch_rewind_held = false
 	_fast_forward_toggle = false
 	if host != null:
 		host.set_fast_forward(false)
+		host.stop_rewind()
 	if _pause_menu != null:
 		_pause_menu.set_fast_forward(false)
 	Controls.activate_profile(ControllerBindings.PROFILE_DEFAULT)
@@ -965,6 +1022,7 @@ func _do_reset_game() -> void:
 func exit_to_library() -> void:
 	_dismiss_launch()
 	_clear_game_video()
+	_cancel_touch_transport()
 	Sfx.play("back")
 	if _gallery != null:
 		_gallery.close(false)

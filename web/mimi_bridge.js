@@ -855,14 +855,26 @@
 	// worklet chunk in flight via postMessage; a ~17 ms main-thread frame
 	// starves the worklet on phones and ~45% of chunks are skipped. Instead
 	// the bridge converts the worker's Int16 stereo chunks into AudioBuffers
-	// and schedules them ahead of AudioContext.currentTime. The browser mixes
-	// them on its audio thread, absorbing main-thread jank. GDScript falls
-	// back to its AudioStreamGenerator when Web Audio is missing, and reads
-	// consumed frame counts from audioPlayedFrames.
+	// and schedules them just ahead of AudioContext.currentTime. The browser
+	// mixes them on its audio thread, absorbing main-thread jank. GDScript
+	// falls back to its AudioStreamGenerator when Web Audio is missing, and
+	// reads consumed frame counts from audioPlayedFrames.
+	//
+	// Latency model: a scheduled buffer becomes audible at
+	// nextTime + outputLatency, while the matching video frame is presented
+	// on the next animation frame. The old code kept a fixed 140 ms lookahead
+	// and ignored outputLatency, which made audio trail the picture by
+	// 150-250 ms on Android. We now target a total audio pipeline delay
+	// (scheduled lead + device output latency) close to one display frame,
+	// adaptively raising the lead when a real underrun is observed.
 
-	var AUDIO_LEAD_SEC = 0.14;
-	var AUDIO_MIN_LEAD_SEC = 0.04;
-	var AUDIO_MAX_AHEAD_SEC = 0.6;
+	var AUDIO_TARGET_TOTAL_SEC = 0.036; // scheduled lead + device output latency
+	var AUDIO_MIN_LEAD_SEC = 0.012;
+	var AUDIO_MAX_LEAD_SEC = 0.080;
+	var AUDIO_MAX_AHEAD_SEC = 0.14;
+	var AUDIO_UNDERRUN_BOOST_SEC = 0.015;
+	var AUDIO_MAX_BOOST_SEC = 0.095;
+	var AUDIO_BOOST_DECAY_SEC = 0; // keep learned cushion for the session
 
 	var audioOut = {
 		ctx: null,
@@ -870,8 +882,47 @@
 		checked: false,
 		paused: false,
 		nextTime: 0,
-		scheduledNodes: []
+		scheduledNodes: [],
+		boostSec: 0,
+		outputLatencySec: 0,
+		underruns: 0,
+		chunks: 0,
+		trimmedFrames: 0
 	};
+
+	// The phone's Web Audio output path can be ~190 ms deep (Android Chrome
+	// reports it via AudioContext.outputLatency). No JS scheduling can make
+	// sound leave the speaker sooner, so to keep picture and sound together
+	// the matching game frames are held for (pipeline - display allowance)
+	// before they are handed to Godot. On desktops with low output latency the
+	// same formula delays video by only a few milliseconds.
+	var VIDEO_DISPLAY_ALLOWANCE_MS = 20;
+	var VIDEO_MAX_SYNC_DELAY_MS = 320;
+
+	function framesDueForSync(s) {
+		if (!s || s.fastForward || s.rewindHeld || s.paused) return 0;
+		return Math.max(0, Math.min(VIDEO_MAX_SYNC_DELAY_MS, s.audioSyncDelayMs || 0));
+	}
+
+	function flushFrameQueue(s) {
+		if (!s) return;
+		for (var i = 0; i < s.frameQueue.length; i++) s.frameQueue[i].dueAt = 0;
+		promotePendingFrame(s, performance.now());
+	}
+
+	function promotePendingFrame(s, now) {
+		if (!s || !s.frameQueue) return;
+		var promoted = false;
+		while (s.frameQueue.length > 0 && now >= s.frameQueue[0].dueAt) {
+			s.frameSlot = s.frameQueue.shift();
+			s.frameSlot.dueAt = 0;
+			promoted = true;
+		}
+		if (promoted) {
+			// Only the newest due frame matters; drop any older unconsumed one.
+			while (s.frameQueue.length > 0 && s.frameQueue[0].dueAt <= 0) s.frameQueue.shift();
+		}
+	}
 
 	function audioContextCtor() {
 		return window.AudioContext || window.webkitAudioContext || null;
@@ -897,6 +948,58 @@
 		return audioOut.ctx;
 	}
 
+	function initialAudioBoost() {
+		try {
+			// Phones need a little extra scheduling headroom because their main
+			// thread can stall for a full frame or more; desktops start at zero
+			// and only grow if an underrun is actually observed.
+			if (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) return 0.015;
+		} catch (err) { /* ignore */ }
+		return 0;
+	}
+
+	function resetAudioCushion() {
+		audioOut.boostSec = initialAudioBoost();
+		audioOut.outputLatencySec = 0;
+		audioOut.underruns = 0;
+		audioOut.chunks = 0;
+		audioOut.trimmedFrames = 0;
+	}
+
+	// Device output latency (seconds): time from AudioContext.currentTime to
+	// the sample leaving the speaker. Prefer outputLatency; fall back to
+	// baseLatency (processing only) on browsers without outputLatency.
+	function readOutputLatency(ctx) {
+		var out = 0;
+		try {
+			if (typeof ctx.outputLatency === "number" && isFinite(ctx.outputLatency) && ctx.outputLatency > 0) {
+				out = ctx.outputLatency;
+			} else if (typeof ctx.baseLatency === "number" && isFinite(ctx.baseLatency) && ctx.baseLatency > 0) {
+				out = ctx.baseLatency;
+			}
+		} catch (err) { out = 0; }
+		if (!(out > 0)) out = 0;
+		if (out > 0.25) out = 0.25;
+		return out;
+	}
+
+	// How far ahead of currentTime to schedule the next buffer so that
+	// (scheduled lead + output latency) lands near the target. The base lead is
+	// recomputed every chunk from the device's reported output latency; an
+	// adaptive boost is only added after a real underrun and slowly decays, so
+	// latency never stays stuck high after a slow first reading.
+	function chooseAudioLead(ctx) {
+		var outLat = readOutputLatency(ctx);
+		audioOut.outputLatencySec = outLat;
+		var baseLead = Math.max(AUDIO_MIN_LEAD_SEC, Math.min(AUDIO_MAX_LEAD_SEC, AUDIO_TARGET_TOTAL_SEC - outLat));
+		if (!(audioOut.boostSec > 0)) audioOut.boostSec = 0;
+		if (audioOut.boostSec > 0) {
+			audioOut.boostSec = Math.max(0, audioOut.boostSec - AUDIO_BOOST_DECAY_SEC);
+		}
+		audioOut.leadSec = Math.min(AUDIO_MAX_LEAD_SEC, baseLead + audioOut.boostSec);
+		return audioOut.leadSec;
+	}
+
 	function stopScheduledAudio() {
 		var list = audioOut.scheduledNodes;
 		audioOut.scheduledNodes = [];
@@ -911,6 +1014,9 @@
 	function setWebAudioPaused(paused) {
 		audioOut.paused = !!paused;
 		stopScheduledAudio();
+		// Keep the learned cushion across pause/resume; only the scheduling
+		// window restarts.
+		audioOut.chunks = 0;
 	}
 
 	function scheduleWebAudio(s, data, frames) {
@@ -931,21 +1037,42 @@
 		}
 		var rate = s.sampleRate || ctx.sampleRate || 48000;
 		var now = ctx.currentTime;
+		var lead = chooseAudioLead(ctx);
 		if (audioOut.nextTime <= 0) {
-			audioOut.nextTime = now + AUDIO_LEAD_SEC;
+			audioOut.nextTime = now + lead;
 		} else {
 			var ahead = audioOut.nextTime - now;
-			if (ahead > AUDIO_MAX_AHEAD_SEC) {
-				// Backlog: this should not happen at normal speed; drop so
-				// latency never grows.
+			if (ahead < 0.0) {
+				// The previous buffer already ran dry before this chunk arrived
+				// (main-thread hitch). Restart cleanly and add a small adaptive
+				// boost that decays again once scheduling is healthy.
+				audioOut.underruns += 1;
+				s.audioUnderruns = audioOut.underruns;
+				audioOut.boostSec = Math.min(AUDIO_MAX_BOOST_SEC, audioOut.boostSec + AUDIO_UNDERRUN_BOOST_SEC);
+				audioOut.nextTime = now + Math.min(AUDIO_MAX_LEAD_SEC, AUDIO_MIN_LEAD_SEC + audioOut.boostSec);
+			} else if (ahead > AUDIO_MAX_AHEAD_SEC) {
+				// Pathological backlog: drop so latency never grows.
 				s.audioDroppedFrames += frames;
 				s.audioAheadMs = Math.round(ahead * 1000);
 				return;
+			} else if (ahead > lead + 0.045) {
+				// Sustained backlog (bursty worker delivery). Trim the oldest
+				// part of the new chunk so the queue returns to the target
+				// immediately instead of staying permanently delayed. This is
+				// at most ~1-3 frames of audio and only runs on real backlog.
+				var trim = Math.min(frames - 1, Math.floor((ahead - lead - 0.020) * rate));
+				if (trim > 0) {
+					pcm = pcm.subarray(trim * 2);
+					frames -= trim;
+					audioOut.trimmedFrames += trim;
+					s.audioTrimmedFrames = audioOut.trimmedFrames;
+				}
 			}
-			if (ahead < AUDIO_MIN_LEAD_SEC) {
-				audioOut.nextTime = now + AUDIO_MIN_LEAD_SEC;
-			}
+			// No artificial reset when merely low: keep the schedule contiguous
+			// and let a real underrun (ahead < 0) grow the adaptive boost. That
+			// avoids creating silent gaps on janky main threads.
 		}
+		if (frames <= 0) return;
 		var buffer;
 		try {
 			buffer = ctx.createBuffer(2, frames, rate);
@@ -958,10 +1085,22 @@
 			left[i] = pcm[j] / 32768;
 			right[i] = pcm[j + 1] / 32768;
 		}
+		// Gentle pitch-preserving-ish drift correction: if the queued lead
+		// drifts away from the current target, nudge playback rate a fraction
+		// of a percent so the queue re-centres instead of accumulating delay
+		// or underrunning. Normal steady state is 1.0 (bit-exact speed).
+		var aheadNow = audioOut.nextTime - now;
+		var rateRatio = 1.0;
+		var drift = aheadNow - lead;
+		if (drift > 0.012) rateRatio = 1.0 + Math.min(0.02, (drift - 0.012) * 0.8);
+		else if (drift < -0.004) rateRatio = 1.0 - Math.min(0.015, (-drift - 0.004) * 0.8);
 		var node;
 		try {
 			node = ctx.createBufferSource();
 			node.buffer = buffer;
+			if (Math.abs(rateRatio - 1.0) > 0.0005) {
+				try { node.playbackRate.value = rateRatio; } catch (eRate) { rateRatio = 1.0; }
+			}
 			node.connect(ctx.destination);
 		} catch (err) {
 			return;
@@ -972,17 +1111,31 @@
 		} catch (err) {
 			return;
 		}
+		audioOut.chunks += 1;
 		audioOut.scheduledNodes.push(node);
 		node.onended = function () {
 			var idx = audioOut.scheduledNodes.indexOf(node);
 			if (idx >= 0) audioOut.scheduledNodes.splice(idx, 1);
 			try { node.disconnect(); } catch (err) { /* ignore */ }
 		};
-		audioOut.nextTime = when + frames / rate;
+		audioOut.nextTime = when + (frames / rate) / rateRatio;
 		s.audioPushedFrames += frames;
 		s.audioPlayedFrames += frames;
 		s.audioQueuedFrames = Math.max(0, Math.round((audioOut.nextTime - now) * rate));
-		s.audioAheadMs = Math.round((audioOut.nextTime - now) * 1000);
+		// Sync-relevant lead: when the newest chunk STARTS (not when its last
+		// sample ends). Including the chunk duration would overstate latency by
+		// one frame (~17 ms).
+		var aheadMs = Math.max(0, Math.round((when - now) * 1000));
+		s.audioAheadMs = aheadMs;
+		var outMs = Math.round(readOutputLatency(ctx) * 1000);
+		s.audioOutputLatencyMs = outMs;
+		s.audioPipelineMs = aheadMs + outMs;
+		s.audioUnderruns = audioOut.underruns;
+		s.audioChunks = audioOut.chunks;
+		s.audioTrimmedFrames = audioOut.trimmedFrames;
+		// Delay video presentation to match the deepest unavoidable stage of
+		// the audio path (device output latency + low scheduling lead).
+		s.audioSyncDelayMs = Math.max(0, Math.min(VIDEO_MAX_SYNC_DELAY_MS, s.audioPipelineMs - VIDEO_DISPLAY_ALLOWANCE_MS));
 	}
 
 	// Backgrounded tabs suspend requestAnimationFrame, so GDScript's poll loop
@@ -1036,6 +1189,14 @@
 			audioQueuedFrames: 0,
 			audioPlayedFrames: 0,
 			audioAheadMs: 0,
+			audioOutputLatencyMs: 0,
+			audioPipelineMs: 0,
+			audioUnderruns: 0,
+			audioChunks: 0,
+			audioTrimmedFrames: 0,
+			audioSyncDelayMs: 0,
+			frameQueue: [],
+			rewindHeld: false,
 			audioMode: audioOutputSupported() ? "web_audio" : "godot",
 			hiddenPause: false,
 			audioChunks: [],
@@ -1086,6 +1247,7 @@
 		// Tear down any previous session first.
 		if (session) stopSession();
 		stopScheduledAudio();
+		resetAudioCushion();
 		audioOut.paused = false;
 		var s = newSession();
 		session = s;
@@ -1233,17 +1395,43 @@
 				pushCapped(s.errors, s.startupError, 10);
 				break;
 			case "frame":
-				// Latest frame wins; an older unconsumed frame is simply replaced.
-				s.frameSlot = {
-					width: Number(msg.width) | 0,
-					height: Number(msg.height) | 0,
-					serial: Number(msg.serial) >>> 0,
-					buffer: msg.data
-				};
+				// Hold the frame for the audio-sync delay (measured audio output
+				// latency minus display allowance) so video and sound reach the
+				// user together. Latest frame wins.
+				{
+					var fnow = performance.now();
+					var delayMs = s.audioMode === "web_audio" ? framesDueForSync(s) : 0;
+					var pending = {
+						width: Number(msg.width) | 0,
+						height: Number(msg.height) | 0,
+						serial: Number(msg.serial) >>> 0,
+						buffer: msg.data,
+						dueAt: fnow + delayMs
+					};
+					if (delayMs <= 0.5) {
+						s.frameSlot = pending;
+						pending.dueAt = 0;
+						s.frameQueue.length = 0;
+					} else {
+						s.frameQueue.push(pending);
+						// Bound the queue: ~32 frames is well above the deepest
+						// supported sync delay at 60 fps.
+						while (s.frameQueue.length > 32) s.frameQueue.shift();
+					}
+				}
 				s.workerFrames += 1;
 				if (typeof msg.emu === "number") s.emuFrames = msg.emu | 0;
 				break;
 			case "audio":
+				// Ignore in-flight audio chunks produced just before pause,
+				// fast-forward or rewind took effect: they must not leak
+				// scheduled sound into the new state or pollute latency metrics.
+				if (s.paused || s.fastForward || s.rewindHeld) {
+					s.audioQueuedFrames = 0;
+					s.audioAheadMs = 0;
+					s.audioPipelineMs = 0;
+					break;
+				}
 				if (s.audioMode === "web_audio") {
 					scheduleWebAudio(s, msg.data, Number(msg.frames) | 0);
 				} else {
@@ -1328,9 +1516,12 @@
 			}
 			s.running = false;
 			s.audioChunks = [];
+			s.frameQueue = [];
+			s.audioSyncDelayMs = 0;
 			s.stateResults.clear();
 			s.thumbResults.clear();
 		}
+		stopScheduledAudio();
 		return JSON.stringify({ ok: true });
 	}
 
@@ -1353,13 +1544,29 @@
 			s.paused = !!msg.paused;
 			setWebAudioPaused(s.paused);
 			s.audioQueuedFrames = 0;
+			s.audioAheadMs = 0;
+			s.audioPipelineMs = 0;
+			if (s.paused) s.rewindHeld = false;
 		}
 		if (msg.type === "set_fast_forward") {
 			s.fastForward = !!msg.enabled;
-			if (s.fastForward) {
-				stopScheduledAudio();
-				s.audioQueuedFrames = 0;
-			}
+			stopScheduledAudio();
+			audioOut.boostSec = 0;
+			s.audioQueuedFrames = 0;
+			s.audioAheadMs = 0;
+			s.audioPipelineMs = 0;
+			s.audioSyncDelayMs = 0;
+			flushFrameQueue(s);
+		}
+		if (msg.type === "rewind_start" || msg.type === "rewind_stop") {
+			stopScheduledAudio();
+			audioOut.boostSec = 0;
+			s.rewindHeld = msg.type === "rewind_start";
+			s.audioQueuedFrames = 0;
+			s.audioAheadMs = 0;
+			s.audioPipelineMs = 0;
+			s.audioSyncDelayMs = 0;
+			flushFrameQueue(s);
 		}
 		if (msg.type === "set_option") s.optionsChangedCount += 1;
 		if (msg.type === "clear_input") s.inputMask = 0;
@@ -1373,7 +1580,9 @@
 				hasSession: false, startupState: 2, startupError: "no_session", running: false,
 				paused: false, fastForward: false, workerFrames: 0, emuFrames: 0, framesTaken: 0,
 				audioPushedFrames: 0, audioDroppedFrames: 0, audioQueuedFrames: 0,
-				audioPlayedFrames: 0, audioAheadMs: 0, audioMode: "", sampleRate: 0,
+				audioPlayedFrames: 0, audioAheadMs: 0, audioOutputLatencyMs: 0,
+				audioPipelineMs: 0, audioUnderruns: 0, audioChunks: 0, rewindHeld: false,
+				audioMode: "", sampleRate: 0,
 				fps: 0, geometry: { base_width: 0, base_height: 0, max_width: 0, max_height: 0, aspect_ratio: 0 },
 				capabilities: { saveStates: false, rewind: false, cheats: false, diskControl: false },
 				coreInfo: { name: "", version: "" }, pendingOps: 0, lastError: "",
@@ -1396,6 +1605,11 @@
 			audioQueuedFrames: s.audioQueuedFrames,
 			audioPlayedFrames: s.audioPlayedFrames,
 			audioAheadMs: s.audioAheadMs,
+			audioOutputLatencyMs: s.audioOutputLatencyMs,
+			audioPipelineMs: s.audioPipelineMs,
+			audioUnderruns: s.audioUnderruns,
+			audioChunks: s.audioChunks,
+			rewindHeld: !!s.rewindHeld,
 			audioMode: s.audioMode,
 			sampleRate: s.sampleRate,
 			fps: s.fps,
@@ -1415,7 +1629,9 @@
 
 	function getFrameMeta() {
 		var s = currentSession();
-		if (!s || !s.frameSlot) return JSON.stringify({ available: false, width: 0, height: 0, serial: 0 });
+		if (!s) return JSON.stringify({ available: false, width: 0, height: 0, serial: 0 });
+		promotePendingFrame(s, performance.now());
+		if (!s.frameSlot) return JSON.stringify({ available: false, width: 0, height: 0, serial: 0 });
 		return JSON.stringify({
 			available: true, width: s.frameSlot.width, height: s.frameSlot.height, serial: s.frameSlot.serial
 		});
@@ -1423,7 +1639,9 @@
 
 	function takeFrameBuffer() {
 		var s = currentSession();
-		if (!s || !s.frameSlot) return null;
+		if (!s) return null;
+		promotePendingFrame(s, performance.now());
+		if (!s.frameSlot) return null;
 		var buf = s.frameSlot.buffer;
 		s.frameSlot = null;
 		s.framesTaken += 1;
@@ -1573,6 +1791,13 @@
 			audio_queued_frames: s ? s.audioQueuedFrames : 0,
 			audio_played_frames: s ? s.audioPlayedFrames : 0,
 			audio_ahead_ms: s ? s.audioAheadMs : 0,
+			audio_output_latency_ms: s ? s.audioOutputLatencyMs : 0,
+			audio_pipeline_ms: s ? s.audioPipelineMs : 0,
+			audio_underruns: s ? s.audioUnderruns : 0,
+			audio_chunks: s ? s.audioChunks : 0,
+			audio_trimmed_frames: s ? (s.audioTrimmedFrames || 0) : 0,
+			video_delay_ms: s ? s.audioSyncDelayMs : 0,
+			rewind_held: !!(s && s.rewindHeld),
 			audio_mode: s ? s.audioMode : "",
 			sample_rate: s ? s.sampleRate : 0,
 			core_fps: s ? s.fps : 0,

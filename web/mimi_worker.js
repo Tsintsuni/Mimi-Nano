@@ -33,6 +33,18 @@ var rewind = {
 	lastCapturedFrame: -1
 };
 
+// Continuous rewind while the touch rewind button is held. Keyframes are
+// restored backwards one at a time (each restore renders one frame so the
+// screen visibly scrubs), audio is muted, and on release the newer timeline
+// is dropped so play continues from the restored point. A short initial
+// delay guards against accidental taps.
+var REWIND_STEP_MS = 70;
+var REWIND_START_DELAY_MS = 180;
+var rewindHeld = false;
+var rewindIndex = -1;
+var rewindStartIndex = -1;
+var rewindNextAt = 0;
+
 var sramLast = null;
 
 // ---- helpers --------------------------------------------------------------
@@ -148,6 +160,9 @@ async function handleStart(msg) {
 		rewind.entries = [];
 		rewind.totalBytes = 0;
 		rewind.lastCapturedFrame = -1;
+		rewindHeld = false;
+		rewindIndex = -1;
+		rewindStartIndex = -1;
 		sramLast = readSram();
 		started = true;
 		if (logTimer === null) {
@@ -346,7 +361,69 @@ function clearRewind() {
 	rewind.entries = [];
 	rewind.totalBytes = 0;
 	rewind.lastCapturedFrame = -1;
+	rewindHeld = false;
+	rewindIndex = -1;
+	rewindStartIndex = -1;
 	postRewindEntries();
+}
+
+function startRewindHold() {
+	if (!rewind.enabled || rewind.entries.length === 0 || paused || !M) return;
+	if (fastForward) {
+		fastForward = false;
+	}
+	rewindHeld = true;
+	rewindIndex = rewind.entries.length - 1;
+	rewindStartIndex = rewindIndex;
+	rewindNextAt = performance.now() + REWIND_START_DELAY_MS;
+	if (M) M._mimi_core_audio_clear();
+}
+
+function stepRewind() {
+	if (!rewindHeld || !M || rewindIndex <= 0) return false;
+	var next = rewindIndex - 1;
+	var entry = rewind.entries[next];
+	if (!entry) { rewindHeld = false; return false; }
+	try {
+		var ptr = M._malloc(entry.state.length);
+		if (!ptr) { rewindHeld = false; return false; }
+		M.HEAPU8.set(entry.state, ptr);
+		var ok = M.ccall("mimi_core_unserialize", "number", ["number", "number"], [ptr, entry.state.length]) | 0;
+		M._free(ptr);
+		if (ok !== 1) { rewindHeld = false; return false; }
+		rewindIndex = next;
+		M._mimi_core_audio_clear();
+		// Advance a single frame so the restored state produces a visible
+		// frame (cores only emit video inside retro_run).
+		M._mimi_core_run();
+		emuFrames = entry.frame + 1;
+		flushVideo();
+		M._mimi_core_audio_clear();
+		return true;
+	} catch (err) {
+		rewindHeld = false;
+		return false;
+	}
+}
+
+function stopRewindHold() {
+	if (!rewindHeld) return;
+	rewindHeld = false;
+	var trimmed = false;
+	if (rewindIndex >= 0 && rewindIndex < rewindStartIndex) {
+		var kept = rewind.entries.slice(0, rewindIndex + 1);
+		var total = 0;
+		for (var i = 0; i < kept.length; i++) {
+			total += kept[i].state.length + (kept[i].thumb ? kept[i].thumb.length : 0);
+		}
+		rewind.entries = kept;
+		rewind.totalBytes = total;
+		rewind.lastCapturedFrame = emuFrames;
+		trimmed = true;
+	}
+	if (M) M._mimi_core_audio_clear();
+	deadline = performance.now();
+	if (trimmed) postRewindEntries();
 }
 
 // ---- save states / SRAM commands -------------------------------------------
@@ -466,6 +543,7 @@ function handleMessage(msg) {
 				var want = !!msg.paused;
 				var was = paused;
 				paused = want;
+				if (want && rewindHeld) stopRewindHold();
 				if (want && !was) {
 					if (M) {
 						// Drop audio produced while paused so it cannot leak into
@@ -485,8 +563,17 @@ function handleMessage(msg) {
 			fastForward = !!msg.enabled;
 			// Fast forward produces 4x audio; skip it instead of building a
 			// backlog (clears whatever is buffered now).
-			if (fastForward && M) M._mimi_core_audio_clear();
+			if (fastForward) {
+				if (rewindHeld) stopRewindHold();
+				if (M) M._mimi_core_audio_clear();
+			}
 			deadline = performance.now();
+			return;
+		case "rewind_start":
+			startRewindHold();
+			return;
+		case "rewind_stop":
+			stopRewindHold();
 			return;
 		case "reset":
 			if (M) M._mimi_core_reset();
@@ -576,6 +663,17 @@ function tick() {
 	if (stopped || !started || !M) return;
 	try {
 		var now = performance.now();
+		if (rewindHeld && !paused) {
+			// Continuous rewind: while the button is held, restore older
+			// keyframes at a fixed cadence. Video is refreshed from each
+			// restored state; audio stays cleared.
+			if (now >= rewindNextAt) {
+				stepRewind();
+				rewindNextAt = now + REWIND_STEP_MS;
+			}
+			scheduleTick();
+			return;
+		}
 		if (paused) {
 			deadline = now;
 		} else {
@@ -616,6 +714,7 @@ function tick() {
 function shutdown() {
 	if (stopped) return;
 	stopped = true;
+	rewindHeld = false;
 	if (logTimer !== null) {
 		clearInterval(logTimer);
 		logTimer = null;

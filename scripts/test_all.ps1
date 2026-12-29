@@ -80,7 +80,9 @@ if (-not $SkipE2E) {
 		"tests/e2e/error_flows.mjs",
 		"tests/e2e/stress.mjs",
 		"tests/e2e/media_settings.mjs",
-		"tests/e2e/responsive_flow.mjs"
+		"tests/e2e/responsive_flow.mjs",
+		"tests/e2e/touch_home.mjs",
+		"tests/e2e/transport_flow.mjs"
 	)
 	if ($allPresent) { $e2e += "tests/e2e/core_matrix.mjs" } else { Write-Host "  NOTE: core_matrix.mjs skipped (missing ROM fixtures)" }
 	foreach ($script in $e2e) {

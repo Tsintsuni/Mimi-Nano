@@ -70,18 +70,26 @@ func _button_width(text: String, font_size: int) -> float:
 ## brand_font, btn_font, tab_font, button_h, two_rows }.
 func compute_layout(rect: Rect2) -> Dictionary:
 	var wide := rect.size.x
-	var portrait := Ui.is_portrait()
 	var compact := Ui.is_short()
-	var two_rows := portrait or wide < 700.0
-	var brand_font := MimiThemeFactory.BRAND_FONT_SIZE if not compact else 16
-	var btn_font := MimiThemeFactory.FONT_SIZE if not compact else MimiThemeFactory.SMALL_FONT_SIZE
-	var tab_font := MimiThemeFactory.SMALL_FONT_SIZE if not compact else 10
+	# Header is always a single row now; tabs live in the bottom navigation bar
+	# owned by HomeLayout geometry.
+	var two_rows := false
+	var narrow := wide < 420.0
+	var very_narrow := wide < 375.0
+	var brand_font := 16 if (narrow or compact) else MimiThemeFactory.BRAND_FONT_SIZE
+	# Press Start 2P is fixed-width and the button stylebox adds 10 px of
+	# horizontal content margin per side, so widths include 20-22 px padding.
+	var btn_font := 10 if very_narrow else (11 if narrow else (MimiThemeFactory.FONT_SIZE if not compact else MimiThemeFactory.SMALL_FONT_SIZE))
+	var tab_font := 10 if narrow else 11
+	var pad_x := 20.0 if very_narrow else 22.0
+	var gap := 4.0 if very_narrow else (5.0 if narrow else 8.0)
 	var settings_text := Locale.t("action.settings")
 	var search_text := Locale.t("action.search")
-	var settings_w := _button_width(settings_text, btn_font)
-	var search_w := _button_width(search_text, btn_font)
+	var settings_w := TextFit.measure(settings_text, btn_font) + pad_x
+	var search_w := TextFit.measure(search_text, btn_font) + pad_x
 	var clock_text := clock_label.text if clock_label != null else "00:00"
-	var clock_w := maxf(48.0, TextFit.measure(clock_text, tab_font))
+	var clock_w := maxf(42.0, TextFit.measure(clock_text, tab_font))
+	var show_clock := wide >= 620.0
 	var brand_text := brand_label.text if brand_label != null else "Mimi"
 	var brand_w := TextFit.measure(brand_text, brand_font)
 	var tab_labels: Array[String] = [
@@ -103,66 +111,29 @@ func compute_layout(rect: Rect2) -> Dictionary:
 		"brand_font": brand_font,
 		"btn_font": btn_font,
 		"tab_font": tab_font,
-		"button_h": 36.0 if compact and not portrait else (44.0 if two_rows else 48.0),
+		"button_h": 48.0,
 		"brand": Rect2(), "search": Rect2(), "status": Rect2(), "clock": Rect2(), "settings": Rect2(), "tabs": [],
 	}
-	if two_rows:
-		# Row 1: brand | search | clock | settings. Row 2: three equal tabs.
-		var row1_h := 48.0 if not compact else 40.0
-		var row2_h := 44.0 if not compact else 38.0
-		var pad := 2.0
-		var brand_rect := Rect2(rect.position.x + pad, rect.position.y, brand_w, row1_h)
-		out["brand"] = brand_rect
-		var btn_h := minf(row1_h - 2.0, 44.0) if not compact else row1_h - 2.0
-		var btn_y := rect.position.y + (row1_h - btn_h) * 0.5
-		var settings_rect := Rect2(rect.end.x - pad - settings_w, btn_y, settings_w, btn_h)
-		out["settings"] = settings_rect
-		var clock_rect := Rect2(settings_rect.position.x - 6.0 - clock_w, rect.position.y, clock_w, row1_h)
-		out["clock"] = clock_rect
-		var search_w2 := _button_width(search_text, btn_font)
-		var search_x: float = brand_rect.end.x + 8.0
-		out["search"] = Rect2(search_x, btn_y, search_w2, btn_h)
-		out["status"] = Rect2()
-		var tabs_y := rect.position.y + row1_h + 6.0
-		var tabs_w := rect.size.x - 4.0
-		var each := floorf((tabs_w - tab_gap * float(TAB_COUNT - 1)) / float(TAB_COUNT))
-		var x := rect.position.x + 2.0
-		var tabs: Array = []
-		for i in TAB_COUNT:
-			tabs.append(Rect2(x, tabs_y, each, row2_h))
-			x += each + tab_gap
-		out["tabs"] = tabs
-	else:
-		var row_h := rect.size.y
-		var btn_h := minf(row_h - 2.0, 48.0)
-		var y := rect.position.y + (row_h - btn_h) * 0.5
-		var brand_rect2 := Rect2(rect.position.x, rect.position.y, brand_w, row_h)
-		out["brand"] = brand_rect2
-		var search_rect_l := Rect2(brand_rect2.end.x + 8.0, y, search_w, btn_h)
-		out["search"] = search_rect_l
-		var settings_rect_l := Rect2(rect.end.x - settings_w, y, settings_w, btn_h)
-		out["settings"] = settings_rect_l
+	# Single row: brand | search | add (HomeLayout) | clock | settings.
+	var row_h := rect.size.y
+	var btn_h := minf(row_h - 4.0, 48.0)
+	var y := rect.position.y + (row_h - btn_h) * 0.5
+	var brand_rect2 := Rect2(rect.position.x, rect.position.y, brand_w, row_h)
+	out["brand"] = brand_rect2
+	var search_rect_l := Rect2(brand_rect2.end.x + gap, y, search_w, btn_h)
+	out["search"] = search_rect_l
+	var settings_rect_l := Rect2(rect.end.x - settings_w, y, settings_w, btn_h)
+	out["settings"] = settings_rect_l
+	if show_clock:
 		var clock_rect_l := Rect2(settings_rect_l.position.x - 8.0 - clock_w, rect.position.y, clock_w, row_h)
 		out["clock"] = clock_rect_l
-		var tabs_total2 := 0.0
-		var tab_widths2: Array[float] = []
-		for label: String in tab_labels:
-			var w := maxf(40.0, TextFit.measure(label, tab_font) + 14.0)
-			tab_widths2.append(w)
-			tabs_total2 += w
-		tabs_total2 += tab_gap * float(TAB_COUNT - 1)
-		var tabs_x: float = clock_rect_l.position.x - 8.0 - tabs_total2
-		var x2 := tabs_x
-		var tabs2: Array = []
-		for i in TAB_COUNT:
-			var tab_h := minf(btn_h, row_h - 4.0)
-			tabs2.append(Rect2(x2, rect.position.y + (row_h - tab_h) * 0.5, tab_widths2[i], tab_h))
-			x2 += tab_widths2[i] + tab_gap
-		out["tabs"] = tabs2
-		var status_x: float = search_rect_l.end.x + 8.0
-		var status_w := maxf(0.0, tabs_x - 8.0 - status_x)
-		out["status"] = Rect2(status_x, rect.position.y, status_w, row_h)
-		out["status_visible"] = status_w >= 36.0
+		out["clock_visible"] = true
+	else:
+		out["clock"] = Rect2()
+		out["clock_visible"] = false
+	out["tabs"] = [] # placed by HomeLayout in the bottom navigation bar
+	out["status"] = Rect2()
+	out["status_visible"] = false
 	return out
 
 
@@ -177,6 +148,7 @@ func apply_layout(header_geom: Dictionary) -> void:
 	_apply_rect(status_label, status_rect)
 	status_label.visible = bool(header_geom.get("status_visible", false)) and not status_label.text.is_empty() and status_rect.size.x >= 36.0
 	_apply_rect(clock_label, header_geom.get("clock", Rect2()))
+	clock_label.visible = bool(header_geom.get("clock_visible", false)) and (header_geom.get("clock", Rect2()) as Rect2).size.x > 0.0
 	var btn_font := int(header_geom.get("btn_font", MimiThemeFactory.FONT_SIZE))
 	settings_button.add_theme_font_size_override("font_size", btn_font)
 	_apply_rect(settings_button, header_geom.get("settings", Rect2()))

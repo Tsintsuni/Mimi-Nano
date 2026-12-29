@@ -129,12 +129,13 @@ async function main() {
 		await press(page, ["v"]);
 		snap = await waitForSnapshot(page, (s) => s.screen === "settings" && s.ui && s.ui.focus_id === "language", 8000, "settings opened");
 		checks.equal(snap.ui.focus_id, "language", "Settings opens with focus on LANGUAGE");
+		checks.equal(snap.locale, "es_MX", "fresh profile starts in es_MX");
 		await press(page, ["Enter"]);
-		await waitForSnapshot(page, (s) => s.locale === "es_MX", 5000, "locale switched to es_MX");
-		checks.ok(true, "LANGUAGE row live-switches the locale to es_MX");
+		await waitForSnapshot(page, (s) => s.locale === "en", 5000, "locale switched to en");
+		checks.ok(true, "LANGUAGE row live-switches the locale to en");
 		await press(page, ["Enter"]);
-		await waitForSnapshot(page, (s) => s.locale === "en", 5000, "locale switched back to en");
-		checks.ok(true, "LANGUAGE row cycles back to en");
+		await waitForSnapshot(page, (s) => s.locale === "es_MX", 5000, "locale switched back to es_MX");
+		checks.ok(true, "LANGUAGE row cycles back to es_MX");
 		// Install row (index 13 from language: 8 choice rows + core opts, controller, shaders, add, manage, install)
 		await press(page, Array(13).fill("ArrowDown"), 55);
 		await sleep(200);

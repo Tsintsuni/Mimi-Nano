@@ -30,10 +30,10 @@ const PERF_MS = Number(process.env.MIMI_PHONE_PERF_MS || 30000);
 const shotDir = path.join(projectRoot, "build", "screenshots", "phone");
 const ROM_NAMES = ["synthetic_gb.gb", "nes_test.nes", "snes_test.sfc", "gba_test.gba"];
 const SYSTEMS = [
-	{ id: "gb", core: "Gambatte", system: "Game Boy", width: /^160x144/, buttons: ["a", "b", "down", "left", "pause", "right", "select", "start", "up"] },
-	{ id: "gba", core: "mGBA", system: "Game Boy Advance", width: /^240x160/, buttons: ["a", "b", "down", "l", "left", "pause", "r", "right", "select", "start", "up"] },
-	{ id: "nes", core: "Nestopia", system: "NES", width: /^(256x224|256x240|602x224|602x240)$/, buttons: ["a", "b", "down", "left", "pause", "right", "select", "start", "up"] },
-	{ id: "snes", core: "Snes9x", system: "SNES", width: /^(256x224|512x224|512x448|256x239)$/, buttons: ["a", "b", "down", "l", "left", "pause", "r", "right", "select", "start", "up", "x", "y"] }
+	{ id: "gb", core: "Gambatte", system: "Game Boy", width: /^160x144/, buttons: ["a", "b", "down", "fast_forward", "left", "pause", "rewind", "right", "select", "start", "up"] },
+	{ id: "gba", core: "mGBA", system: "Game Boy Advance", width: /^240x160/, buttons: ["a", "b", "down", "fast_forward", "l", "left", "pause", "r", "rewind", "right", "select", "start", "up"] },
+	{ id: "nes", core: "Nestopia", system: "NES", width: /^(256x224|256x240|602x224|602x240)$/, buttons: ["a", "b", "down", "fast_forward", "left", "pause", "rewind", "right", "select", "start", "up"] },
+	{ id: "snes", core: "Snes9x", system: "SNES", width: /^(256x224|512x224|512x448|256x239)$/, buttons: ["a", "b", "down", "fast_forward", "l", "left", "pause", "r", "rewind", "right", "select", "start", "up", "x", "y"] }
 ];
 
 function setPortrait() {

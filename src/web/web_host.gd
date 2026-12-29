@@ -104,6 +104,9 @@ var _audio_dropped_frames: int = 0
 var _audio_queued_frames: int = 0
 var _audio_played_frames: int = 0
 var _audio_mode: String = ""
+var _audio_pipeline_ms: int = 0
+var _audio_under_runs: int = 0
+var _rewind_held: bool = false
 
 var _input_buttons: Dictionary = {} # port*16+button -> bool
 
@@ -270,6 +273,9 @@ func _reset_session_fields() -> void:
 	_audio_queued_frames = 0
 	_audio_played_frames = 0
 	_audio_mode = ""
+	_audio_pipeline_ms = 0
+	_audio_under_runs = 0
+	_rewind_held = false
 	_input_buttons.clear()
 
 
@@ -285,6 +291,9 @@ func stop_session() -> void:
 	_startup_error = ""
 	_audio_played_frames = 0
 	_audio_mode = ""
+	_audio_pipeline_ms = 0
+	_audio_under_runs = 0
+	_rewind_held = false
 	_pending_state_ops.clear()
 	_rewind_entries = []
 	_rewind_total_bytes = 0
@@ -305,6 +314,8 @@ func is_paused() -> bool:
 
 
 func set_paused(paused: bool) -> void:
+	if paused and _rewind_held:
+		stop_rewind()
 	_paused = paused
 	if _session_live:
 		_send_command({"type": "set_paused", "paused": paused})
@@ -316,6 +327,8 @@ func reset() -> void:
 
 
 func set_fast_forward(enabled: bool) -> void:
+	if enabled and _rewind_held:
+		stop_rewind()
 	_fast_forward = enabled
 	if _session_live:
 		_send_command({"type": "set_fast_forward", "enabled": enabled})
@@ -361,7 +374,10 @@ func get_status() -> Dictionary:
 		"audio_pushed_frames": _audio_pushed_frames,
 		"audio_played_frames": _audio_played_frames,
 		"audio_mode": _audio_mode,
+		"audio_pipeline_ms": _audio_pipeline_ms,
+		"audio_underruns": _audio_under_runs,
 		"rewind_entries": _rewind_entries.size(),
+		"rewind_held": _rewind_held,
 		"rewind_total_bytes": _rewind_total_bytes,
 		"rewind_checkpoint_only": false,
 		"pending_ops": _pending_state_ops.size(),
@@ -636,8 +652,33 @@ func load_rewind(index: int) -> Error:
 func clear_rewind() -> void:
 	if _session_live:
 		_send_command({"type": "rewind_clear"})
+	_rewind_held = false
 	_rewind_thumb_cache.clear()
 	_rewind_thumb_inflight.clear()
+
+
+## Hold-to-rewind: while held the worker scrubs backwards through captured
+## keyframes; releasing keeps the restored point and resumes forward play.
+func start_rewind() -> bool:
+	if not _session_live or _paused or _fast_forward or _rewind_entries.size() == 0:
+		return false
+	if _rewind_held:
+		return true
+	_rewind_held = true
+	_send_command({"type": "rewind_start"})
+	return true
+
+
+func stop_rewind() -> void:
+	if not _rewind_held:
+		return
+	_rewind_held = false
+	if _session_live:
+		_send_command({"type": "rewind_stop"})
+
+
+func is_rewinding() -> bool:
+	return _rewind_held
 
 
 # ---- messages / stubs ------------------------------------------------------
@@ -759,6 +800,12 @@ func _apply_session_state(st: Dictionary) -> void:
 	_audio_queued_frames = int(st.get("audioQueuedFrames", _audio_queued_frames))
 	_audio_played_frames = int(st.get("audioPlayedFrames", _audio_played_frames))
 	_audio_mode = str(st.get("audioMode", _audio_mode))
+	_audio_pipeline_ms = int(st.get("audioPipelineMs", _audio_pipeline_ms))
+	_audio_under_runs = int(st.get("audioUnderruns", _audio_under_runs))
+	if bool(st.get("rewindHeld", false)) != _rewind_held:
+		# The worker stops a rewind hold itself at the oldest keyframe or on
+		# pause; reflect that without sending another command.
+		_rewind_held = bool(st.get("rewindHeld", false))
 	var caps: Variant = st.get("capabilities", null)
 	if caps is Dictionary:
 		_capabilities = (caps as Dictionary).duplicate()

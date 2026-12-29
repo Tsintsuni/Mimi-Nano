@@ -17,9 +17,14 @@ const CoreCatalog = preload("res://src/core/core_catalog.gd")
 const HomeLayoutScene = preload("res://src/ui/home/home_layout.tscn")
 const WebBridge = preload("res://src/web/web_bridge.gd")
 const TextFit = preload("res://src/ui/models/text_fit.gd")
+const MimiModal = preload("res://src/ui/components/mimi_modal.gd")
 
 const SWIPE_THRESHOLD := 26.0
 const SWIPE_SUPPRESS_MS := 250
+const TOUCH_SLOP := 10.0
+const LONG_PRESS_MS := 550
+const SCROLL_FRICTION := 5.0
+const MAX_FLING_SPEED := 3200.0
 const TAB_SYSTEMS := 0
 const TAB_RECENT := 1
 const TAB_FAVORITES := 2
@@ -78,6 +83,25 @@ var _suppress_card_until_ms := 0
 var _nav := NavRepeat.new()
 var _install_accum := 0.0
 var _install_offered := false
+# Android-style vertical fling scrolling of the game grid.
+var _scroll_offset := 0.0
+var _scroll_velocity := 0.0
+var _scroll_dragging := false
+var _scroll_horizontal := false
+var _scroll_last_y := 0.0
+var _scroll_last_t := 0
+var _scroll_touch_index := -1
+var _long_press_card := -1
+var _touch_down_ms := 0
+# Long-press bottom action sheet (Play / Favorite / Cancel).
+var _favorite_sheet: Control
+var _sheet_title: Label
+var _sheet_play: Button
+var _sheet_favorite: Button
+var _sheet_cancel: Button
+var _sheet_system := ""
+var _sheet_path := ""
+var _sheet_title_text := ""
 
 
 func _ready() -> void:
@@ -91,11 +115,13 @@ func _ready() -> void:
 	Ui.changed.connect(_on_ui_changed)
 	_refresh_all()
 	_refresh_labels()
+	_build_favorite_sheet()
 	_update_clock()
 
 
 func _process(delta: float) -> void:
 	_update_clock()
+	_update_scroll_inertia(delta)
 	_install_accum += delta
 	if _install_accum >= INSTALL_POLL_SEC:
 		_install_accum = 0.0
@@ -104,9 +130,14 @@ func _process(delta: float) -> void:
 
 func _on_ui_changed() -> void:
 	_swipe_index = -1
+	_scroll_touch_index = -1
+	_scroll_dragging = false
+	_scroll_velocity = 0.0
+	_scroll_offset = 0.0
 	refresh_systems()
 	refresh_games()
 	_refresh_hints()
+	_refresh_sheet_layout()
 
 
 func _update_install_cta() -> void:
@@ -133,26 +164,160 @@ func _on_install_pressed() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not (event is InputEventScreenTouch):
+	if _search != null and _search.is_open():
 		return
-	var touch := event as InputEventScreenTouch
-	if touch.pressed:
-		if _swipe_index == -1:
+	if _favorite_sheet != null and _favorite_sheet.visible:
+		var panel_rect: Rect2 = _favorite_sheet.panel.get_global_rect()
+		if event is InputEventScreenTouch and (event as InputEventScreenTouch).pressed and not panel_rect.has_point((event as InputEventScreenTouch).position):
+			_close_favorite_sheet()
+		elif event is InputEventMouseButton and (event as InputEventMouseButton).pressed and not panel_rect.has_point((event as InputEventMouseButton).position):
+			_close_favorite_sheet()
+		return
+	if event is InputEventScreenTouch:
+		var touch := event as InputEventScreenTouch
+		if touch.pressed:
+			if _swipe_index != -1:
+				return
 			_swipe_index = touch.index
+			_scroll_touch_index = touch.index
 			_swipe_start = touch.position
+			_scroll_last_y = touch.position.y
+			_scroll_last_t = Time.get_ticks_msec()
+			_touch_down_ms = _scroll_last_t
+			_scroll_dragging = false
+			_scroll_horizontal = false
+			_scroll_velocity = 0.0
+			_long_press_card = _card_at_position(touch.position)
+			return
+		if touch.index != _swipe_index:
+			return
+		_swipe_index = -1
+		_scroll_touch_index = -1
+		var now := Time.get_ticks_msec()
+		var delta := touch.position - _swipe_start
+		if _scroll_dragging:
+			_scroll_dragging = false
+			_suppress_card_until_ms = now + 350
+			if absf(_scroll_velocity) > 40.0:
+				_scroll_velocity = clampf(_scroll_velocity, -MAX_FLING_SPEED, MAX_FLING_SPEED)
+			else:
+				_scroll_velocity = 0.0
+			_long_press_card = -1
+			return
+		if _scroll_horizontal and absf(delta.x) >= SWIPE_THRESHOLD:
+			_suppress_card_until_ms = now + SWIPE_SUPPRESS_MS
+			_message_key = ""
+			var step := 1 if delta.x < 0.0 else -1
+			_set_tab(wrapi(_tab + step, 0, TAB_COUNT))
+			_long_press_card = -1
+			return
+		if absf(delta.x) >= SWIPE_THRESHOLD and absf(delta.x) > absf(delta.y) * 1.2:
+			_suppress_card_until_ms = now + SWIPE_SUPPRESS_MS
+			_message_key = ""
+			var step2 := 1 if delta.x < 0.0 else -1
+			_set_tab(wrapi(_tab + step2, 0, TAB_COUNT))
+			_long_press_card = -1
+			return
+		# Long press on a game tile opens the Android-style action sheet.
+		if _long_press_card >= 0 and now - _touch_down_ms >= LONG_PRESS_MS and delta.length() < TOUCH_SLOP * 1.5:
+			var card_index := _long_press_card
+			_suppress_card_until_ms = now + 450
+			_long_press_card = -1
+			_open_favorite_sheet(card_index)
+			return
+		_long_press_card = -1
+	elif event is InputEventScreenDrag:
+		var drag := event as InputEventScreenDrag
+		if drag.index != _swipe_index:
+			return
+		_update_scroll_drag(drag.position)
+
+
+func _body_rect() -> Rect2:
+	if _layout == null:
+		return Rect2()
+	return _layout.geom.get("body", Rect2())
+
+
+func _update_scroll_drag(position: Vector2) -> void:
+	var total := position - _swipe_start
+	if not _scroll_dragging and not _scroll_horizontal:
+		if total.length() < TOUCH_SLOP:
+			return
+		if absf(total.x) > absf(total.y) * 1.3:
+			_scroll_horizontal = true
+			_long_press_card = -1
+			return
+		if not _body_rect().has_point(_swipe_start):
+			return
+		_scroll_dragging = true
+		_scroll_velocity = 0.0
+		_scroll_last_y = _swipe_start.y
+		_scroll_last_t = Time.get_ticks_msec()
+		_suppress_card_until_ms = Time.get_ticks_msec() + 350
+		_long_press_card = -1
+	if not _scroll_dragging:
 		return
-	if touch.index != _swipe_index:
+	var now := Time.get_ticks_msec()
+	var dt := maxf(0.001, float(now - _scroll_last_t) / 1000.0)
+	var dy := position.y - _scroll_last_y
+	_scroll_last_y = position.y
+	_scroll_last_t = now
+	_scroll_offset = clampf(_scroll_offset - dy, 0.0, _grid_max_scroll())
+	var instant_v := dy / dt
+	_scroll_velocity = lerpf(_scroll_velocity, instant_v, 0.55)
+	_render_grid(true)
+
+
+func _update_scroll_inertia(delta: float) -> void:
+	if _scroll_dragging or _layout == null:
 		return
-	_swipe_index = -1
-	var delta := touch.position - _swipe_start
-	if absf(delta.x) >= SWIPE_THRESHOLD and absf(delta.x) > absf(delta.y) * 1.2:
-		_suppress_card_until_ms = Time.get_ticks_msec() + SWIPE_SUPPRESS_MS
-		_message_key = ""
-		_move(1 if delta.x < 0.0 else -1)
-	elif absf(delta.y) >= SWIPE_THRESHOLD and absf(delta.y) > absf(delta.x) * 1.2 and _is_grid_mode():
-		_suppress_card_until_ms = Time.get_ticks_msec() + SWIPE_SUPPRESS_MS
-		_message_key = ""
-		_move_grid(1 if delta.y < 0.0 else -1)
+	if absf(_scroll_velocity) <= 8.0:
+		_scroll_velocity = 0.0
+		return
+	_scroll_offset = clampf(_scroll_offset - _scroll_velocity * delta, 0.0, _grid_max_scroll())
+	_scroll_velocity *= exp(-SCROLL_FRICTION * delta)
+	if _scroll_offset <= 0.0 or _scroll_offset >= _grid_max_scroll():
+		_scroll_velocity = 0.0
+	_render_grid(true)
+
+
+func _grid_max_scroll() -> float:
+	if _layout == null or _games.is_empty():
+		return 0.0
+	var geom: Dictionary = _layout.geom
+	var grid: Dictionary = geom.get("grid", {})
+	var cols := maxi(1, int(grid.get("cols", 3)))
+	var card_size: Vector2 = grid.get("card", Vector2.ZERO)
+	var gap: float = float(grid.get("gap", 10.0))
+	var body: Rect2 = geom.get("body", Rect2())
+	var rows := int(ceil(float(_games.size()) / float(cols)))
+	var content_h := float(rows) * card_size.y + float(maxi(0, rows - 1)) * gap
+	return maxf(0.0, content_h - body.size.y + 2.0)
+
+
+func _card_at_position(position: Vector2) -> int:
+	if _carousel == null or _layout == null or _games.is_empty():
+		return -1
+	var body: Rect2 = _layout.geom.get("body", Rect2())
+	if not body.has_point(position):
+		return -1
+	for raw: Variant in _game_card_pool:
+		var card := raw as Control
+		if card == null or not card.visible:
+			continue
+		var rect := Rect2(body.position + card.position, card.size)
+		if rect.has_point(position):
+			return int(card.get_meta("index", -1))
+	return -1
+
+
+func _reset_scroll() -> void:
+	_scroll_offset = 0.0
+	_scroll_velocity = 0.0
+	_scroll_dragging = false
+	_scroll_horizontal = false
+	_long_press_card = -1
 
 
 func _is_grid_mode() -> bool:
@@ -170,6 +335,20 @@ func _unhandled_input(event: InputEvent) -> void:
 	var fresh := _nav.is_new_press(event)
 	if _search != null and _search.is_open():
 		return
+	if _favorite_sheet != null and _favorite_sheet.visible:
+		if event.is_action_pressed("mimi_back") or event.is_action_pressed("ui_cancel"):
+			_close_favorite_sheet()
+			get_viewport().set_input_as_handled()
+		return
+	if event is InputEventMouseButton and event.pressed:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_WHEEL_DOWN or mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+			var step := 90.0 if mb.button_index == MOUSE_BUTTON_WHEEL_DOWN else -90.0
+			_scroll_offset = clampf(_scroll_offset + step, 0.0, _grid_max_scroll())
+			_scroll_velocity = 0.0
+			_render_grid(true)
+			get_viewport().set_input_as_handled()
+			return
 	if event.is_action_pressed("mimi_l") or event.is_action_pressed("mimi_r"):
 		if not fresh:
 			get_viewport().set_input_as_handled()
@@ -308,6 +487,7 @@ func _build_layout() -> void:
 	_carousel.favorite_badge_pressed.connect(_on_favorite_badge_pressed)
 	_layout.add_games_pressed.connect(_on_add_games_pressed)
 	_layout.install_pressed.connect(_on_install_pressed)
+	_search.keyboard.cancelled.connect(_request_back_guard_refresh)
 
 
 func _on_library_changed() -> void:
@@ -368,6 +548,8 @@ func _refresh_labels() -> void:
 	_layout.refresh_texts()
 	_search.refresh_texts()
 	_header.refresh_texts(_tab)
+	_refresh_sheet_texts()
+	_refresh_sheet_layout()
 	_refresh_message()
 
 
@@ -389,7 +571,6 @@ func _filter_entries(entries: Array) -> Array:
 func refresh_games() -> void:
 	if _layout == null or _carousel == null:
 		return
-	_carousel.begin_game_refresh()
 	var geom: Dictionary = _layout.geom
 	var selected_index := _game_index
 	if _tab == TAB_RECENT:
@@ -420,101 +601,82 @@ func refresh_games() -> void:
 	_empty_label.visible = _games.is_empty()
 	_layout.set_empty(library_empty)
 	_game_title.text = ""
-	_game_title.visible = not _games.is_empty()
+	_game_title.visible = false
 	if _games.is_empty():
+		_carousel.begin_game_refresh()
+		_reset_scroll()
 		return
-	var compact := bool(geom.get("compact", false))
-	var caption_font := MimiThemeFactory.SMALL_FONT_SIZE if compact else MimiThemeFactory.FONT_SIZE
-	if bool(geom.get("portrait", false)):
-		_refresh_grid(geom, selected_index, caption_font)
+	_render_grid(false)
+
+
+## Renders the visible slice of the scrollable cover grid (portrait and
+## landscape alike) with one-row buffer above and below the viewport.
+func _render_grid(during_scroll: bool) -> void:
+	if _layout == null or _carousel == null or _games.is_empty():
+		return
+	var geom: Dictionary = _layout.geom
+	var grid: Dictionary = geom.get("grid", {})
+	var cols := maxi(1, int(grid.get("cols", 3)))
+	var card_size: Vector2 = grid.get("card", Vector2(120, 160))
+	var gap: float = float(grid.get("gap", 10.0))
+	var body: Rect2 = geom.get("body", Rect2())
+	var row_h := card_size.y + gap
+	var total_rows := int(ceil(float(_games.size()) / float(cols)))
+	var content_h := float(total_rows) * card_size.y + float(maxi(0, total_rows - 1)) * gap
+	var max_scroll := maxf(0.0, content_h - body.size.y + 2.0)
+	_scroll_offset = clampf(_scroll_offset, 0.0, max_scroll)
+	var selected_index := _current_grid_index()
+	if not during_scroll:
+		# Keyboard / selection movement keeps the selected tile visible.
+		var sel_row := selected_index / cols
+		var top := float(sel_row) * row_h
+		var bottom := top + card_size.y
+		if top < _scroll_offset:
+			_scroll_offset = top
+		elif bottom > _scroll_offset + body.size.y:
+			_scroll_offset = bottom - body.size.y
+		_scroll_offset = clampf(_scroll_offset, 0.0, max_scroll)
 	else:
-		_refresh_rail(geom, selected_index, caption_font)
-	# Title below the rail / grid.
-	var selected_entry: Dictionary = _games[selected_index]
-	_game_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_game_title.max_lines_visible = 1 if compact else 2
-	var title_text := str(selected_entry.get("title", ""))
-	if _tab == TAB_RECENT or _tab == TAB_FAVORITES:
-		if compact:
-			_game_title.text = title_text
-		else:
-			var meta_text := ""
-			if _tab == TAB_RECENT:
-				meta_text = Locale.t("home.recent_meta", [
-					str(selected_entry.get("system", "")),
-					_format_recent_time(int(selected_entry.get("time", 0))),
-				])
-			else:
-				meta_text = Locale.t("home.favorite_meta", [str(selected_entry.get("system", ""))])
-			_game_title.text = "%s\n%s" % [title_text, meta_text]
-	else:
-		_game_title.text = title_text
-
-
-func _refresh_grid(geom: Dictionary, selected_index: int, caption_font: int) -> void:
-	var grid: Dictionary = geom["grid"]
-	var cols := int(grid["cols"])
-	var rows := int(grid["rows"])
-	var card_size: Vector2 = grid["card"]
-	var gap: float = grid["gap"]
-	var origin: Vector2 = grid["origin"]
-	var body: Rect2 = geom["body"]
-	var page_size := cols * rows
-	var page := selected_index / page_size
-	var first := page * page_size
-	for slot in page_size:
-		var index := first + slot
-		if index >= _games.size():
-			break
-		var col := slot % cols
-		var row := slot / cols
-		var entry: Dictionary = _games[index]
-		var card: CardButton = _carousel.ensure_game_card(slot)
-		_carousel.clear_card_badge(card)
-		card.set_art_texture(null)
-		card.set_meta("index", index)
-		card.set_meta("kind", "recent" if _tab == TAB_RECENT else ("favorite" if _tab == TAB_FAVORITES else "game"))
-		card.position = origin - body.position + Vector2(col * (card_size.x + gap), row * (card_size.y + gap))
-		card.size = card_size
-		card.selected = index == selected_index
-		card.set_tag_color(_entry_color(entry))
-		_configure_game_card(card, entry, caption_font)
-		card.visible = true
-		if index == selected_index and not bool(geom.get("compact", false)):
-			_carousel.configure_favorite_badge(card, card_size, _entry_system(entry), str(entry.get("path", "")), str(entry.get("title", "")))
-
-
-func _refresh_rail(geom: Dictionary, selected_index: int, caption_font: int) -> void:
-	var rail: Dictionary = geom["rail"]
-	var body: Rect2 = geom["body"]
-	var card_size: Vector2 = rail["card"]
-	var neighbor_size: Vector2 = rail["neighbor"]
-	var spacing: float = rail["spacing"]
-	var neighbors := int(rail["neighbors"])
-	var base_y: float = float(rail["y"]) - body.position.y
-	for offset in range(-neighbors, neighbors + 1):
-		var index := selected_index + offset
-		if index < 0 or index >= _games.size():
-			continue
-		var selected := offset == 0
-		var size_now: Vector2 = card_size if selected else neighbor_size
-		var x := (body.size.x - size_now.x) * 0.5 + float(offset) * spacing
-		var y := base_y + (card_size.y - size_now.y) * 0.5
-		var entry: Dictionary = _games[index]
-		var slot := offset + neighbors
-		var card: CardButton = _carousel.ensure_game_card(slot)
-		_carousel.clear_card_badge(card)
-		card.set_art_texture(null)
-		card.set_meta("index", index)
-		card.set_meta("kind", "recent" if _tab == TAB_RECENT else ("favorite" if _tab == TAB_FAVORITES else "game"))
-		card.position = Vector2(x, y)
-		card.size = size_now
-		card.selected = selected
-		card.set_tag_color(_entry_color(entry))
-		_configure_game_card(card, entry, caption_font)
-		card.visible = true
-		if selected and not bool(geom.get("compact", false)):
-			_carousel.configure_favorite_badge(card, size_now, _entry_system(entry), str(entry.get("path", "")), str(entry.get("title", "")))
+		# While dragging, the selected tile follows the viewport (it never
+		# stays off-screen, so debug/controller navigation has a target).
+		var sel_row2 := selected_index / cols
+		var top2 := float(sel_row2) * row_h
+		var bottom2 := top2 + card_size.y
+		if top2 < _scroll_offset - 0.5 or bottom2 > _scroll_offset + body.size.y + 0.5:
+			var first_visible := clampi(int(floor((_scroll_offset + 4.0) / row_h)) * cols, 0, _games.size() - 1)
+			_set_grid_index(first_visible)
+			selected_index = first_visible
+	# Title / selected-entry metadata is no longer a separate footer line.
+	_game_title.text = ""
+	_carousel.begin_game_refresh()
+	var caption_font := 10 if card_size.x < 140.0 else MimiThemeFactory.SMALL_FONT_SIZE
+	if bool(geom.get("compact", false)):
+		caption_font = 9
+	var total_w := float(cols) * card_size.x + float(cols - 1) * gap
+	var offset_x := maxf(0.0, (body.size.x - total_w) * 0.5)
+	var first_row := maxi(0, int(floor(_scroll_offset / row_h)) - 1)
+	var last_row := mini(total_rows - 1, int(floor((_scroll_offset + body.size.y) / row_h)) + 1)
+	var slot := 0
+	for row in range(first_row, last_row + 1):
+		for col in cols:
+			var index := row * cols + col
+			if index >= _games.size():
+				break
+			var entry: Dictionary = _games[index]
+			var card: CardButton = _carousel.ensure_game_card(slot)
+			slot += 1
+			_carousel.clear_card_badge(card)
+			card.set_art_texture(null)
+			card.set_meta("index", index)
+			card.set_meta("kind", "recent" if _tab == TAB_RECENT else ("favorite" if _tab == TAB_FAVORITES else "game"))
+			card.position = Vector2(offset_x + float(col) * (card_size.x + gap), float(row) * row_h - _scroll_offset)
+			card.size = card_size
+			card.selected = index == selected_index
+			card.set_tag_color(_entry_color(entry))
+			_configure_game_card(card, entry, caption_font)
+			card.visible = true
+			if index == selected_index and not bool(geom.get("compact", false)):
+				_carousel.configure_favorite_badge(card, card_size, _entry_system(entry), str(entry.get("path", "")), str(entry.get("title", "")))
 
 
 func _configure_game_card(card: CardButton, entry: Dictionary, caption_font: int) -> void:
@@ -551,40 +713,47 @@ func refresh_systems() -> void:
 	var portrait := bool(geom.get("portrait", false))
 	var compact := bool(geom.get("compact", false))
 	var count := _systems.size()
-	var caption_font := 10 if compact else MimiThemeFactory.SMALL_FONT_SIZE
+	var gap := 8.0
 	if portrait:
-		var visible := mini(3, count)
-		var gap := 8.0
-		var card_w := floorf((rect.size.x - gap * float(visible - 1)) / float(visible))
-		var first := clampi(_system_index - visible / 2, 0, count - visible)
-		var total_w := float(visible) * card_w + float(visible - 1) * gap
-		var start_x := (rect.size.x - total_w) * 0.5
-		for slot in visible:
-			var index := first + slot
-			var selected := index == _system_index
-			var card_h := (minf(58.0, rect.size.y - 2.0)) if selected else (minf(48.0, rect.size.y - 8.0))
-			var y := (rect.size.y - card_h) * 0.5
-			var card: CardButton = _carousel.add_system_card(_systems[index], Vector2(start_x + slot * (card_w + gap), y), Vector2(card_w, card_h), selected and not _focus_games, _system_color(_system_sort_index(index)), index)
-			_configure_system_card(card, caption_font)
+		# 2x2 grid of large chips so every system is visible and >=48 px high.
+		var cols := 2 if count > 1 else 1
+		var rows := int(ceil(float(count) / float(cols)))
+		var card_w := floorf((rect.size.x - gap * float(cols - 1)) / float(cols))
+		var card_h := floorf((rect.size.y - gap * float(rows - 1)) / float(rows))
+		for index in count:
+			var col := index % cols
+			var row := index / cols
+			var card: CardButton = _carousel.add_system_card(_system_caption(index), Vector2(float(col) * (card_w + gap), float(row) * (card_h + gap)), Vector2(card_w, card_h), index == _system_index, _system_color(_system_sort_index(index)), index)
+			_configure_system_card(card, 10 if card_w >= 150.0 else 9)
 			_system_cards.append(card)
 	else:
-		var visible := mini(5, count)
-		var first := clampi(_system_index - visible / 2, 0, count - visible)
-		var gap := 10.0
-		var card_w := 150.0 if not compact else 112.0
-		var total_w := float(visible) * card_w + float(visible - 1) * gap
+		# One row of four chips, left aligned inside the safe width.
+		var cols2 := mini(count, 4)
+		var card_w2 := 150.0 if not compact else 112.0
+		var total_w := float(cols2) * card_w2 + float(cols2 - 1) * gap
 		if total_w > rect.size.x:
-			card_w = maxf(60.0, floorf((rect.size.x - float(visible - 1) * gap) / float(visible)))
-			total_w = float(visible) * card_w + float(visible - 1) * gap
+			card_w2 = maxf(60.0, floorf((rect.size.x - float(cols2 - 1) * gap) / float(cols2)))
+			total_w = float(cols2) * card_w2 + float(cols2 - 1) * gap
 		var start_x := (rect.size.x - total_w) * 0.5
-		for slot in visible:
-			var index := first + slot
-			var selected := index == _system_index
-			var card_h := (rect.size.y - 2.0) if selected else (rect.size.y - 8.0)
-			var y := (rect.size.y - card_h) * 0.5
-			var card: CardButton = _carousel.add_system_card(_systems[index], Vector2(start_x + slot * (card_w + gap), y), Vector2(card_w, card_h), selected and not _focus_games, _system_color(_system_sort_index(index)), index)
-			_configure_system_card(card, caption_font)
-			_system_cards.append(card)
+		for index in cols2:
+			var card2: CardButton = _carousel.add_system_card(_system_caption(index), Vector2(start_x + float(index) * (card_w2 + gap), 0.0), Vector2(card_w2, rect.size.y), index == _system_index, _system_color(_system_sort_index(index)), index)
+			_configure_system_card(card2, 10 if compact else MimiThemeFactory.SMALL_FONT_SIZE)
+			_system_cards.append(card2)
+
+
+func _system_caption(index: int) -> String:
+	if index < 0 or index >= _systems.size():
+		return ""
+	var system := _systems[index]
+	var label := system
+	if system == "Game Boy Advance":
+		label = "GBA"
+	elif system == "Game Boy":
+		label = "GB"
+	var count := Library.get_games(system).size()
+	if count > 0:
+		return "%s\n%d" % [label, count]
+	return label
 
 
 func _system_sort_index(index: int) -> int:
@@ -686,54 +855,52 @@ func _set_tab(index: int) -> void:
 	_nav.reset()
 	Sfx.play("move")
 	_layout.set_tab(_tab)
+	_reset_scroll()
+	if _favorite_sheet != null and _favorite_sheet.visible:
+		_close_favorite_sheet()
 	_refresh_message()
-	refresh_games()
 	refresh_systems()
+	refresh_games()
 	_refresh_tabs()
 	_refresh_hints()
+	_request_back_guard_refresh()
 
 
 func _on_system_card_pressed(index: int) -> void:
 	if Time.get_ticks_msec() < _suppress_card_until_ms:
 		return
-	if index != _system_index:
-		_system_index = index
-		_game_index = 0
-		_focus_games = false
-		_set_message("")
-		refresh_games()
-		refresh_systems()
-		_refresh_hints()
+	if index < 0 or index >= _systems.size():
 		return
-	if not _games.is_empty():
-		_focus_games = true
-		_set_message("")
-		refresh_systems()
+	_system_index = index
+	_game_index = 0
+	_focus_games = true
+	_reset_scroll()
+	_set_message("")
+	Sfx.play("move")
+	refresh_games()
+	refresh_systems()
+	_refresh_hints()
+	_request_back_guard_refresh()
 
 
+## Single tap launches the game immediately (Android list behavior); long
+## press opened the action sheet separately.
 func _on_game_card_pressed(index: int) -> void:
+	if _scroll_dragging or absf(_scroll_velocity) > 30.0:
+		return
 	if Time.get_ticks_msec() < _suppress_card_until_ms:
 		return
-	var current := _game_index
-	if _tab == TAB_RECENT:
-		current = _recent_index
-	elif _tab == TAB_FAVORITES:
-		current = _favorite_index
-	if index != current:
-		if _tab == TAB_RECENT:
-			_recent_index = index
-		elif _tab == TAB_FAVORITES:
-			_favorite_index = index
-		else:
-			_game_index = index
-			_focus_games = true
-		_set_message("")
-		refresh_games()
-		refresh_systems()
-		_refresh_hints()
+	if index < 0 or index >= _games.size():
 		return
+	if _tab == TAB_RECENT:
+		_recent_index = index
+	elif _tab == TAB_FAVORITES:
+		_favorite_index = index
+	else:
+		_game_index = index
 	_focus_games = true
-	_accept()
+	_set_message("")
+	_launch_game_index(index)
 
 
 func _move_by(step: int) -> void:
@@ -768,6 +935,7 @@ func _move_by(step: int) -> void:
 		return
 	_system_index = posmod(_system_index + step, _systems.size())
 	_game_index = 0
+	_reset_scroll()
 	Sfx.play("move")
 	refresh_games()
 	refresh_systems()
@@ -787,6 +955,7 @@ func _switch_zone() -> void:
 	Sfx.play("move")
 	refresh_systems()
 	refresh_games()
+	_request_back_guard_refresh()
 
 
 func _accept() -> void:
@@ -806,27 +975,23 @@ func _accept() -> void:
 			_focus_games = true
 			Sfx.play("accept")
 			refresh_systems()
+			_request_back_guard_refresh()
 		return
 	if _games.is_empty():
 		return
-	var system := _systems[_system_index]
-	var core := Library.resolve_core(system)
-	var rom: String = _games[_game_index]["path"]
-	if core.is_empty() or not CoreCatalog.has_core(core):
-		Sfx.play("error")
-		_set_message("home.core_missing", [core])
-		_refresh_hints()
-		return
-	Sfx.play("launch")
-	play_requested.emit(core, rom, system)
+	_launch_game_index(_game_index)
 
 
-func _accept_saved_entry(entries: Array, index: int) -> void:
-	if entries.is_empty() or index < 0 or index >= entries.size():
+func _launch_game_index(index: int) -> void:
+	if index < 0 or index >= _games.size():
 		return
-	var entry: Dictionary = entries[index]
-	var system := str(entry.get("system", ""))
+	var entry: Dictionary = _games[index]
+	var system := _entry_system(entry)
 	var rom := str(entry.get("path", ""))
+	_launch_entry(system, rom)
+
+
+func _launch_entry(system: String, rom: String) -> void:
 	var core := Library.resolve_core(system)
 	if core.is_empty() or not CoreCatalog.has_core(core):
 		Sfx.play("error")
@@ -842,6 +1007,13 @@ func _accept_saved_entry(entries: Array, index: int) -> void:
 	play_requested.emit(core, rom, system)
 
 
+func _accept_saved_entry(entries: Array, index: int) -> void:
+	if entries.is_empty() or index < 0 or index >= entries.size():
+		return
+	var entry: Dictionary = entries[index]
+	_launch_entry(str(entry.get("system", "")), str(entry.get("path", "")))
+
+
 func _back() -> void:
 	if _tab != TAB_SYSTEMS:
 		Sfx.play("back")
@@ -852,6 +1024,7 @@ func _back() -> void:
 		_focus_games = false
 		refresh_systems()
 		refresh_games()
+		_request_back_guard_refresh()
 
 
 func _entry_system(entry: Dictionary) -> String:
@@ -887,6 +1060,7 @@ func _open_search() -> void:
 		return
 	_nav.reset()
 	_search.open(_search.get("button"))
+	_request_back_guard_refresh()
 
 
 func _on_search_accepted(query: String) -> void:
@@ -894,10 +1068,11 @@ func _on_search_accepted(query: String) -> void:
 	_game_index = 0
 	_recent_index = 0
 	_favorite_index = 0
+	_reset_scroll()
 	refresh_games()
 	refresh_systems()
 	_refresh_hints()
-	_refresh_tabs()
+	_request_back_guard_refresh()
 	Sfx.play("accept")
 
 
@@ -936,6 +1111,176 @@ func _set_favorite(system: String, path: String, title: String) -> void:
 	_set_message("home.favorite_added" if favorite else "home.favorite_removed")
 	refresh_games()
 	_refresh_hints()
+
+
+func _build_favorite_sheet() -> void:
+	_favorite_sheet = MimiModal.new()
+	_favorite_sheet.name = "FavoriteSheet"
+	_favorite_sheet.visible = false
+	add_child(_favorite_sheet)
+	var modal_state: Dictionary = _favorite_sheet.get_ui_state()
+	var dim := modal_state.get("dim") as ColorRect
+	if dim != null:
+		dim.color = Color(MimiPalette.INK.r, MimiPalette.INK.g, MimiPalette.INK.b, 0.72)
+		dim.gui_input.connect(_on_sheet_dim_input)
+	_favorite_sheet.panel.add_theme_stylebox_override("panel", MimiThemeFactory.button_box(MimiPalette.DEEP, MimiPalette.ACCENT, 2, 16.0, 14.0))
+	var col: VBoxContainer = _favorite_sheet.content
+	col.add_theme_constant_override("separation", 10)
+	_sheet_title = Label.new()
+	_sheet_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_sheet_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_sheet_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_sheet_title.clip_text = true
+	_sheet_title.max_lines_visible = 2
+	MimiThemeFactory.style_body(_sheet_title, MimiThemeFactory.SMALL_FONT_SIZE)
+	_sheet_title.add_theme_color_override("font_color", MimiPalette.WHITE)
+	col.add_child(_sheet_title)
+	_sheet_play = _make_sheet_button("Play")
+	_sheet_play.pressed.connect(_on_sheet_play_pressed)
+	col.add_child(_sheet_play)
+	_sheet_favorite = _make_sheet_button("Favorite")
+	_sheet_favorite.pressed.connect(_on_sheet_favorite_pressed)
+	col.add_child(_sheet_favorite)
+	_sheet_cancel = _make_sheet_button("Cancel")
+	_sheet_cancel.pressed.connect(_close_favorite_sheet)
+	col.add_child(_sheet_cancel)
+	_refresh_sheet_texts()
+
+
+func _make_sheet_button(node_name: String) -> Button:
+	var button := Button.new()
+	button.name = node_name
+	button.custom_minimum_size = Vector2(0.0, 52.0)
+	button.focus_mode = Control.FOCUS_ALL
+	button.mouse_filter = Control.MOUSE_FILTER_STOP
+	button.clip_text = true
+	button.add_theme_stylebox_override("normal", MimiThemeFactory.button_box(MimiPalette.SLATE, MimiPalette.STEEL, 1, 10, 8))
+	button.add_theme_stylebox_override("hover", MimiThemeFactory.button_box(MimiPalette.STEEL, MimiPalette.MIST, 1, 10, 8))
+	button.add_theme_stylebox_override("pressed", MimiThemeFactory.button_box(MimiPalette.ACCENT, MimiPalette.WHITE, 1, 10, 8))
+	button.add_theme_stylebox_override("focus", MimiThemeFactory.button_box(MimiPalette.SLATE, MimiPalette.ACCENT, 2, 10, 8))
+	button.add_theme_color_override("font_color", MimiPalette.WHITE)
+	button.add_theme_color_override("font_hover_color", MimiPalette.WHITE)
+	button.add_theme_color_override("font_focus_color", MimiPalette.WHITE)
+	button.add_theme_color_override("font_pressed_color", MimiPalette.INK)
+	button.add_theme_font_size_override("font_size", MimiThemeFactory.FONT_SIZE)
+	return button
+
+
+func _refresh_sheet_texts() -> void:
+	if _favorite_sheet == null:
+		return
+	_sheet_play.text = Locale.t("home.sheet_play")
+	_sheet_cancel.text = Locale.t("home.sheet_cancel")
+	var fav := Library.is_favorite(_sheet_system, _sheet_path)
+	_sheet_favorite.text = Locale.t("home.sheet_favorite_remove" if fav else "home.sheet_favorite_add")
+	_sheet_title.text = _sheet_title_text
+
+
+func _refresh_sheet_layout() -> void:
+	if _favorite_sheet == null:
+		return
+	var safe := Ui.safe_rect()
+	var margin := 12.0
+	var width := maxf(120.0, safe.size.x - margin * 2.0)
+	var height := minf(280.0, maxf(210.0, safe.size.y - margin * 2.0))
+	var pos := Vector2(safe.position.x + margin, safe.end.y - height - 8.0)
+	_favorite_sheet.configure(Rect2(pos, Vector2(width, height)))
+	var title_h := 44.0 if width < 400.0 else 34.0
+	_sheet_title.custom_minimum_size = Vector2(width - 32.0, title_h)
+	var font_size := 11 if width < 400.0 else MimiThemeFactory.FONT_SIZE
+	for button: Button in [_sheet_play, _sheet_favorite, _sheet_cancel]:
+		button.add_theme_font_size_override("font_size", font_size)
+
+
+func _open_favorite_sheet(index: int) -> void:
+	if index < 0 or index >= _games.size():
+		return
+	var entry: Dictionary = _games[index]
+	_sheet_system = _entry_system(entry)
+	_sheet_path = str(entry.get("path", ""))
+	_sheet_title_text = str(entry.get("title", ""))
+	_scroll_velocity = 0.0
+	_refresh_sheet_texts()
+	_refresh_sheet_layout()
+	_favorite_sheet.visible = true
+	_favorite_sheet.open(_search.get("button") if _search != null else null)
+	_sheet_play.grab_focus()
+	Sfx.play("move")
+	_request_back_guard_refresh()
+
+
+func _close_favorite_sheet() -> void:
+	if _favorite_sheet == null or not _favorite_sheet.visible:
+		return
+	_favorite_sheet.close()
+	_suppress_card_until_ms = Time.get_ticks_msec() + 250
+	_request_back_guard_refresh()
+
+
+func _on_sheet_dim_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and (event as InputEventMouseButton).pressed:
+		_close_favorite_sheet()
+
+
+func _on_sheet_play_pressed() -> void:
+	var system := _sheet_system
+	var path := _sheet_path
+	_close_favorite_sheet()
+	_launch_entry(system, path)
+
+
+func _on_sheet_favorite_pressed() -> void:
+	var system := _sheet_system
+	var path := _sheet_path
+	var title := _sheet_title_text
+	_close_favorite_sheet()
+	_set_favorite(system, path, title)
+	_refresh_sheet_texts()
+
+
+func _request_back_guard_refresh() -> void:
+	# Walk up to App (Home may be parented under the screen host container).
+	var node: Node = get_parent()
+	while node != null:
+		if node.has_method("_update_back_guard"):
+			node.call("_update_back_guard")
+			return
+		node = node.get_parent()
+
+
+func is_modal_open() -> bool:
+	if _favorite_sheet != null and _favorite_sheet.visible:
+		return true
+	return _search != null and _search.is_open()
+
+
+func has_back_action() -> bool:
+	# At the SYSTEMS root the browser/Android back gesture leaves the app
+	# (back guard off); modal layers and other tabs intercept it first.
+	if is_modal_open():
+		return true
+	if _tab != TAB_SYSTEMS:
+		return true
+	return false
+
+
+## Android back gesture / browser back: close sheet/search, leave the current
+## tab for Sistemas, or drop game focus before letting the browser exit.
+func request_back() -> bool:
+	if _favorite_sheet != null and _favorite_sheet.visible:
+		_close_favorite_sheet()
+		return true
+	if _search != null and _search.is_open():
+		_search.cancel()
+		_request_back_guard_refresh()
+		return true
+	if _tab != TAB_SYSTEMS:
+		_set_tab(TAB_SYSTEMS)
+		return true
+	if _focus_games:
+		_back()
+		return true
+	return false
 
 
 func _format_recent_time(stamp: int) -> String:
@@ -1058,8 +1403,31 @@ func get_debug_summary() -> Dictionary:
 		"search_rect": _rect_dict(search_rect),
 		"search_open": _search.is_open() if _search != null else false,
 		"keyboard": _keyboard_debug(),
+		"sheet_open": _favorite_sheet != null and _favorite_sheet.visible,
+		"sheet_title": _sheet_title_text,
+		"sheet_system": _sheet_system,
+		"sheet_buttons": _sheet_buttons_debug(),
+		"scroll_offset": _scroll_offset,
+		"scroll_max": _grid_max_scroll(),
+		"empty_label_visible": _empty_label != null and _empty_label.visible,
+		"empty_label_text": _empty_label.text if _empty_label != null else "",
+		"empty_label_rect": _rect_dict(Rect2(_empty_label.position, _empty_label.size)) if _empty_label != null else {},
 		"geom": geom_summary,
 	}
+
+
+func _sheet_buttons_debug() -> Dictionary:
+	if _favorite_sheet == null or not _favorite_sheet.visible:
+		return {}
+	var out := {}
+	for pair: Array in [["play", _sheet_play], ["favorite", _sheet_favorite], ["cancel", _sheet_cancel]]:
+		var b := pair[1] as Button
+		if b != null:
+			var r := b.get_global_rect()
+			out[pair[0]] = {"x": r.position.x, "y": r.position.y, "w": r.size.x, "h": r.size.y}
+	var panel_rect: Rect2 = _favorite_sheet.panel.get_global_rect()
+	out["panel"] = {"x": panel_rect.position.x, "y": panel_rect.position.y, "w": panel_rect.size.x, "h": panel_rect.size.y}
+	return out
 
 
 func _keyboard_debug() -> Dictionary:
@@ -1141,6 +1509,7 @@ func get_ui_state() -> Dictionary:
 		"empty_label": _empty_label,
 		"message_label": _message_label,
 		"hints": _hints,
+		"favorite_sheet": _favorite_sheet,
 		"layout": _layout,
 		"last_clock": _last_clock,
 		"swipe_index": _swipe_index,

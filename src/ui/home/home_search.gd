@@ -42,6 +42,11 @@ func is_open() -> bool:
 	return keyboard.is_open()
 
 
+func cancel() -> void:
+	if keyboard != null:
+		keyboard.cancel()
+
+
 func _on_accepted(entered: String) -> void:
 	query = entered.strip_edges().to_lower()
 	query_changed.emit(query)

@@ -597,8 +597,11 @@ func _pop_screen() -> void:
 func _wants_back_guard() -> bool:
 	if _screen_name != "home":
 		return true
-	if _current_screen != null and _current_screen.has_method("is_modal_open"):
-		return bool(_current_screen.call("is_modal_open"))
+	if _current_screen != null:
+		if _current_screen.has_method("has_back_action"):
+			return bool(_current_screen.call("has_back_action"))
+		if _current_screen.has_method("is_modal_open"):
+			return bool(_current_screen.call("is_modal_open"))
 	return false
 
 

@@ -158,7 +158,7 @@ async function main() {
 		let snap = await snapshot(page);
 		checks.equal(snap.library_count, 0, "fresh profile starts with an empty library");
 		checks.equal(snap.screen, "home", "home screen is showing");
-		checks.ok(snap.locale === "en", "test profile locale en (" + snap.locale + ")");
+		checks.ok(snap.locale === "es_MX", "default locale is es_MX (" + snap.locale + ")");
 
 		// 1. Empty-state ADD GAMES button opens the real file picker.
 		await openEmptyAddGames(page, [gbPath]);

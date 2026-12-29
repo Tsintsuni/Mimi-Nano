@@ -9,7 +9,9 @@ signal locale_changed
 
 const CATALOG_PATH := "res://src/i18n/strings.csv"
 const SUPPORTED_LOCALES: Array[String] = ["en", "es_MX"]
-const FALLBACK_LOCALE := "en"
+## Mexican Spanish is the default and fallback. English is only used when the
+## user explicitly selects it in Settings (or MIMI_LOCALE=en in dev/tests).
+const FALLBACK_LOCALE := "es_MX"
 const LOCALE_NAMES := {
 	"en": "English",
 	"es_MX": "Español (México)",
@@ -207,7 +209,10 @@ func _resolve_initial() -> String:
 	var configured := Config.get_locale()
 	if is_supported(configured):
 		return configured
-	return locale_for_os(OS.get_locale())
+	# Touch-first Spanish priority: fresh installs start in Mexican Spanish
+	# regardless of the browser/OS language. English stays one tap away in
+	# Settings -> Idioma.
+	return "es_MX"
 
 
 func _on_config_changed(key: String) -> void:

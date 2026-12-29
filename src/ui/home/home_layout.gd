@@ -59,6 +59,84 @@ func _ready() -> void:
 	_apply_layout()
 
 
+func _apply_layout() -> void:
+	if header == null or carousel == null:
+		return
+	var geom_tab := _tab if _tab == 0 else 1
+	geom = compute_geometry(geom_tab)
+	header_geom = header.compute_layout(geom["header"])
+	# Bottom navigation: three equal tabs (Systems / Recent / Favorites).
+	var nav: Rect2 = geom.get("nav", Rect2())
+	var nav_gap := 6.0
+	var tab_w := floorf((nav.size.x - nav_gap * 2.0) / 3.0)
+	var tab_rects: Array = []
+	for i in 3:
+		tab_rects.append(Rect2(nav.position.x + float(i) * (tab_w + nav_gap), nav.position.y, tab_w, nav.size.y))
+	header_geom["tabs"] = tab_rects
+	header_geom["tab_font"] = 10 if nav.size.x < 360.0 else 11
+	header.apply_layout(header_geom)
+	header.set_status(header.status_label.text if header.status_label != null else "")
+	header.set_active_tab(_tab)
+	# Search button lives in its own component; place it on the header's rect.
+	var search_rect: Rect2 = header_geom.get("search", Rect2())
+	search.button.position = search_rect.position
+	search.button.size = search_rect.size
+	search.button.clip_text = true
+	var btn_font := int(header_geom.get("btn_font", MimiThemeFactory.FONT_SIZE))
+	search.apply_font(btn_font)
+	header.settings_button.add_theme_font_size_override("font_size", btn_font)
+	# Compact ADD button next to SEARCH in the top bar (header style).
+	var add_font := btn_font
+	var add_pad := 20.0 if geom["wide"] < 375.0 else 22.0
+	var add_text := Locale.t("home.add_short")
+	var add_w := TextFit.measure(add_text, add_font) + add_pad
+	var settings_rect: Rect2 = header_geom.get("settings", Rect2())
+	# Shrink the label font if the narrowest phone width is tight.
+	while add_w > settings_rect.position.x - (search_rect.end.x + 6.0) - 4.0 and add_font > 8:
+		add_font -= 1
+		add_w = TextFit.measure(add_text, add_font) + add_pad
+	var add_rect := Rect2(search_rect.end.x + 6.0, search_rect.position.y, add_w, search_rect.size.y)
+	geom["add"] = add_rect
+	add_button.position = add_rect.position
+	add_button.size = add_rect.size
+	add_button.text = add_text
+	add_button.add_theme_font_size_override("font_size", add_font)
+	add_button.visible = not _empty
+	# Install call-to-action stays visible on a fresh (empty) library too.
+	_install_button.visible = _install_visible
+	if _install_visible:
+		_install_button.position = geom["install"].position
+		_install_button.size = geom["install"].size
+	empty_add_button.position = empty_add_rect().position
+	empty_add_button.size = empty_add_rect().size
+	message_label.position = geom["message"].position
+	message_label.size = geom["message"].size
+	hints.visible = false
+	hints.position = Rect2(0, 0, 0, 0).position
+	hints.size = Vector2.ZERO
+	var body: Rect2 = geom["body"]
+	carousel.system_row.position = geom["systems"].position
+	carousel.system_row.size = geom["systems"].size
+	carousel.system_row.visible = _tab == 0
+	carousel.game_row.position = body.position
+	carousel.game_row.size = body.size
+	carousel.game_row.clip_contents = true
+	carousel.game_title.visible = false
+	carousel.game_title.position = geom["title"].position
+	carousel.game_title.size = Vector2(geom["title"].size.x, 0)
+	var empty_block := _empty_block()
+	var empty_label_rect: Rect2 = empty_block["label"]
+	carousel.empty_label.position = empty_label_rect.position
+	carousel.empty_label.size = empty_label_rect.size
+	carousel.empty_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	carousel.empty_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	carousel.empty_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	carousel.empty_label.clip_text = true
+	carousel.empty_label.max_lines_visible = -1
+	carousel.empty_label.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE if _is_compact() else MimiThemeFactory.FONT_SIZE)
+	queue_redraw()
+
+
 func _style_button(button: Button) -> void:
 	button.mouse_filter = Control.MOUSE_FILTER_STOP
 	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -103,8 +181,9 @@ func _header_two_rows(wide: float) -> bool:
 	return Ui.is_portrait() or wide < 700.0
 
 
-## Responsive Home geometry for the current window. Shared by Home for card
-## placement and by the layout for chrome placement.
+## Responsive Home geometry for the current window: Android-style single-row
+## top bar, scrollable content and a bottom navigation bar. Shared by Home for
+## card placement and by the layout for chrome placement.
 func compute_geometry(tab: int) -> Dictionary:
 	var size := Ui.size
 	var safe := Ui.safe_rect()
@@ -112,94 +191,63 @@ func compute_geometry(tab: int) -> Dictionary:
 	var compact := _is_compact()
 	var margin := 10.0 if compact else 12.0
 	var wide := maxf(120.0, safe.size.x - margin * 2.0)
-	var two_rows := _header_two_rows(wide)
-	var header_h := 98.0
-	if two_rows:
-		header_h = 98.0 if not compact else 88.0
-	elif compact:
-		header_h = 48.0
-	else:
-		header_h = 56.0
-	var header_rect := Rect2(safe.position.x + margin, safe.position.y + (4.0 if compact else 6.0), wide, header_h)
-	var hints_h := 16.0 if compact else (34.0 if portrait else 18.0)
-	var hints_rect := Rect2(safe.position.x + margin, safe.position.y + safe.size.y - hints_h - 4.0, wide, hints_h)
-	var footer_bottom := hints_rect.position.y - 6.0
-	var btn_font := _button_font_size()
-	var add_h := 40.0 if compact else 48.0
-	var add_w := maxf(120.0, TextFit.measure(add_button.text if add_button != null else Locale.t("home.add_games"), btn_font) + 24.0)
-	var installable := _install_visible
-	var install_w := maxf(120.0, TextFit.measure(Locale.t("settings.install_app"), btn_font) + 24.0)
-	var add_rect := Rect2()
+	var nav_h := 48.0 if compact else 56.0
+	var nav_rect := Rect2(safe.position.x + margin, safe.end.y - nav_h, wide, nav_h)
+	var header_h := 48.0 if compact and not portrait else 56.0
+	var header_rect := Rect2(safe.position.x + margin, safe.position.y + (2.0 if compact else 4.0), wide, header_h)
+	# Small status/message band sits just above the bottom navigation bar.
+	var msg_h := 22.0 if compact else 26.0
+	var message_rect := Rect2(safe.position.x + margin, nav_rect.position.y - msg_h - 2.0, wide, msg_h)
+	var top_limit := message_rect.position.y - 4.0
+	var install_h := 44.0 if compact else 48.0
 	var install_rect := Rect2()
-	var message_rect := Rect2()
-	var content_bottom := 0.0
-	if portrait:
-		var add_y := footer_bottom - add_h
-		add_rect = Rect2(safe.position.x + margin, add_y, wide, add_h)
-		var top_limit := add_y - 6.0
-		if installable:
-			install_rect = Rect2(safe.position.x + margin, top_limit - add_h, wide, add_h)
-			top_limit = install_rect.position.y - 6.0
-		var msg_h := 34.0
-		message_rect = Rect2(safe.position.x + margin, top_limit - msg_h, wide, msg_h)
-		content_bottom = message_rect.position.y - 6.0
-	else:
-		var add_x := safe.position.x + margin + wide - add_w
-		add_rect = Rect2(add_x, footer_bottom - add_h, add_w, add_h)
-		var msg_right := add_x - 8.0
-		if installable:
-			install_rect = Rect2(add_x - 8.0 - install_w, footer_bottom - add_h, install_w, add_h)
-			msg_right = install_rect.position.x - 8.0
-		var msg_x := safe.position.x + margin
-		message_rect = Rect2(msg_x, footer_bottom - add_h, maxf(40.0, msg_right - msg_x), add_h)
-		content_bottom = footer_bottom - add_h - 6.0
-	var content_top := header_rect.end.y + (6.0 if compact else 8.0)
-	var content := Rect2(safe.position.x + margin, content_top, wide, maxf(80.0, content_bottom - content_top))
+	if _install_visible:
+		install_rect = Rect2(safe.position.x + margin, top_limit - install_h, wide, install_h)
+		top_limit = install_rect.position.y - 4.0
+	var add_rect := Rect2()
+	var content_top := header_rect.end.y + (4.0 if compact else 6.0)
+	var content := Rect2(safe.position.x + margin, content_top, wide, maxf(80.0, top_limit - content_top))
+	var systems_h := (100.0 if portrait else (44.0 if compact else 50.0))
 	var systems_rect := Rect2()
 	var body_top := content.position.y
 	if tab == 0:
-		var sys_h := 62.0 if portrait else (40.0 if compact else 56.0)
-		systems_rect = Rect2(content.position.x, content.position.y, content.size.x, sys_h)
-		body_top = systems_rect.end.y + (4.0 if compact else 8.0)
-	var title_h := 20.0 if compact else (30.0 if portrait else 28.0)
-	var title_rect := Rect2(content.position.x, content.end.y - title_h, content.size.x, title_h)
-	var body_rect := Rect2(content.position.x, body_top, content.size.x, maxf(40.0, title_rect.position.y - (4.0 if compact else 6.0) - body_top))
-	var grid := {}
-	var rail := {}
-	if portrait:
-		var gap := 12.0
-		var cols := 3
-		var card_w := floorf((body_rect.size.x - gap * float(cols - 1)) / float(cols))
-		var card_h := roundf(card_w * 4.0 / 3.0)
-		var rows := maxi(1, int(floorf((body_rect.size.y + gap) / (card_h + gap))))
-		var grid_h := float(rows) * card_h + float(rows - 1) * gap
-		var grid_w := float(cols) * card_w + float(cols - 1) * gap
-		var origin_y := body_rect.position.y + maxf(0.0, (body_rect.size.y - grid_h) * 0.5)
-		grid = {
-			"cols": cols, "rows": rows, "card": Vector2(card_w, card_h), "gap": gap,
-			"origin": Vector2(body_rect.position.x + (body_rect.size.x - grid_w) * 0.5, origin_y),
-		}
-	else:
-		var card_h := clampf(body_rect.size.y - (2.0 if compact else 6.0), 48.0, 260.0)
-		var card_w := maxf(36.0, roundf(card_h * 0.75))
-		var neighbor_w := maxf(28.0, roundf(card_w * 0.84))
-		var gap := clampf(roundf(card_w * 0.12), 8.0, 20.0)
-		var neighbors := 2
-		while neighbors > 0 and (card_w + 2.0 * float(neighbors) * (neighbor_w + gap)) > body_rect.size.x:
-			neighbors -= 1
-		var spacing := card_w * 0.5 + neighbor_w * 0.5 + gap
-		rail = {
-			"card": Vector2(card_w, card_h),
-			"neighbor": Vector2(neighbor_w, roundf(card_h * 0.84)),
-			"spacing": spacing, "neighbors": neighbors, "gap": gap,
-			"y": body_rect.position.y + (body_rect.size.y - card_h) * 0.5,
-		}
+		systems_rect = Rect2(content.position.x, content.position.y, content.size.x, systems_h)
+		body_top = systems_rect.end.y + (6.0 if compact else 8.0)
+	var body_rect := Rect2(content.position.x, body_top, content.size.x, maxf(60.0, content.end.y - body_top))
+	# No separate title row: captions live inside the cover tiles (Android
+	# list style); title_rect is kept zero-height for debug compatibility.
+	var title_rect := Rect2(content.position.x, content.end.y, content.size.x, 0.0)
+	var gap := 10.0 if not compact else 8.0
+	var cols := 3
+	if not portrait:
+		if compact:
+			cols = 6 if body_rect.size.x >= 720.0 else 5
+		else:
+			cols = 5 if body_rect.size.x >= 760.0 else 4
+	var card_w := floorf((body_rect.size.x - gap * float(cols - 1)) / float(cols))
+	var card_h := roundf(card_w * 4.0 / 3.0)
+	if not portrait:
+		# In short landscape windows keep one full row visible and scroll.
+		card_h = clampf(card_h, 110.0, maxf(110.0, body_rect.size.y - 2.0))
+		if card_h < card_w * 0.9:
+			card_w = floorf(card_h * 0.9)
+		else:
+			card_w = card_h * 0.75
+		var total_w := cols * card_w + gap * (cols - 1)
+		if total_w > body_rect.size.x:
+			cols = maxi(1, int(floorf((body_rect.size.x + gap) / (card_w + gap))))
+	var visible_rows := maxi(1, int(floorf((body_rect.size.y + gap) / (card_h + gap))))
+	var grid := {
+		"cols": cols, "rows": visible_rows, "card": Vector2(card_w, card_h), "gap": gap,
+		"origin": body_rect.position,
+	}
 	return {
-		"size": size, "portrait": portrait, "compact": compact, "two_rows": two_rows,
-		"margin": margin, "wide": wide, "header": header_rect, "hints": hints_rect,
+		"size": size, "portrait": portrait, "compact": compact, "two_rows": false,
+		"margin": margin, "wide": wide, "header": header_rect, "hints": Rect2(),
 		"add": add_rect, "install": install_rect, "message": message_rect,
 		"content": content, "systems": systems_rect, "title": title_rect, "body": body_rect,
-		"grid": grid, "rail": rail, "body_top": body_top,
+		"grid": grid, "rail": {}, "body_top": body_top,
+		"nav": nav_rect, "nav_h": nav_h,
 	}
 
 
@@ -212,8 +260,10 @@ func _empty_block() -> Dictionary:
 	var btn_h := 44.0 if compact else 56.0
 	var gap := 6.0 if compact else 12.0
 	var label_fs := MimiThemeFactory.SMALL_FONT_SIZE if compact else MimiThemeFactory.FONT_SIZE
-	var hint_h := TextFit.required_height(Locale.t("home.empty_hint"), label_w, label_fs)
+	var hint_h := TextFit.required_height(Locale.t("home.empty_hint"), label_w, label_fs) + label_fs + 4
 	var want_label_h := minf(maxf(hint_h, 24.0), 64.0 if compact else 96.0)
+	if not compact and label_fs <= 12:
+		want_label_h = minf(maxf(hint_h, 24.0), 112.0)
 	var label_h := clampf(body.size.y - btn_h - gap, 18.0, want_label_h)
 	var block_h := label_h + gap + btn_h
 	var top := body.position.y + maxf(0.0, (body.size.y - block_h) * 0.5)
@@ -225,68 +275,6 @@ func _empty_block() -> Dictionary:
 
 func empty_add_rect() -> Rect2:
 	return _empty_block()["button"]
-
-
-func _apply_layout() -> void:
-	if header == null or carousel == null:
-		return
-	var geom_tab := _tab if _tab == 0 else 1
-	geom = compute_geometry(geom_tab)
-	header_geom = header.compute_layout(geom["header"])
-	header.apply_layout(header_geom)
-	header.set_status(header.status_label.text if header.status_label != null else "")
-	# Search button lives in its own component; place it on the header's rect.
-	var search_rect: Rect2 = header_geom.get("search", Rect2())
-	search.button.position = search_rect.position
-	search.button.size = search_rect.size
-	search.button.clip_text = true
-	var btn_font := int(header_geom.get("btn_font", MimiThemeFactory.FONT_SIZE))
-	search.apply_font(btn_font)
-	header.settings_button.add_theme_font_size_override("font_size", btn_font)
-	# Footer.
-	add_button.position = geom["add"].position
-	add_button.size = geom["add"].size
-	add_button.add_theme_font_size_override("font_size", _button_font_size())
-	add_button.visible = not _empty
-	# The install call-to-action stays visible on a fresh (empty) library too:
-	# that is exactly when a new user should install the app.
-	_install_button.visible = _install_visible
-	if _install_visible:
-		_install_button.position = geom["install"].position
-		_install_button.size = geom["install"].size
-	empty_add_button.position = empty_add_rect().position
-	empty_add_button.size = empty_add_rect().size
-	message_label.position = geom["message"].position
-	message_label.size = geom["message"].size
-	hints.position = geom["hints"].position
-	hints.size = geom["hints"].size
-	hints.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
-	hints.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if bool(geom.get("portrait", false)) else TextServer.AUTOWRAP_OFF
-	var body: Rect2 = geom["body"]
-	carousel.system_row.position = geom["systems"].position
-	carousel.system_row.size = geom["systems"].size
-	carousel.system_row.visible = _tab == 0
-	carousel.game_row.position = body.position
-	carousel.game_row.size = body.size
-	carousel.game_title.position = geom["title"].position
-	carousel.game_title.size = geom["title"].size
-	carousel.game_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	carousel.game_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	carousel.game_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	carousel.game_title.clip_text = true
-	carousel.game_title.max_lines_visible = 2
-	carousel.game_title.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE if _is_compact() else MimiThemeFactory.FONT_SIZE)
-	var empty_block := _empty_block()
-	var empty_label_rect: Rect2 = empty_block["label"]
-	carousel.empty_label.position = empty_label_rect.position
-	carousel.empty_label.size = empty_label_rect.size
-	carousel.empty_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	carousel.empty_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	carousel.empty_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	carousel.empty_label.clip_text = true
-	carousel.empty_label.max_lines_visible = 0
-	carousel.empty_label.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE if _is_compact() else MimiThemeFactory.FONT_SIZE)
-	queue_redraw()
 
 
 func _on_ui_changed() -> void:

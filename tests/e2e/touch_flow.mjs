@@ -89,7 +89,7 @@ async function main() {
 		checks.ok(snap.ui.touchpad_visible === true, "touch gamepad becomes visible after touch activity");
 		checks.equal(snap.ui.touchpad_system, "Game Boy", "touch gamepad uses the Game Boy layout");
 		const gbIds = (snap.ui.touchpad_buttons || []).map((b) => b.id).sort().join(",");
-		checks.equal(gbIds, "a,b,down,left,pause,right,select,start,up", "Game Boy layout button set");
+		checks.equal(gbIds, "a,b,down,fast_forward,left,pause,rewind,right,select,start,up", "Game Boy layout button set");
 		checks.ok((snap.ui.touchpad_buttons || []).every((b) => b.w >= 48 && b.h >= 48), "landscape touch controls are >= 48px");
 		await page.screenshot({ path: path.join(projectRoot, "build", "screenshots", "touch_gb_gamepad.png") });
 
@@ -161,7 +161,7 @@ async function main() {
 			snap = await waitForSnapshot(page, (s) => s.screen === "player" && s.startup_state === 1 && s.ui && s.ui.touchpad_system === "SNES", 45000, "SNES launched via touch");
 			checks.equal(snap.ui.touchpad_system, "SNES", "SNES launch shows the SNES touch layout");
 			const snesIds = (snap.ui.touchpad_buttons || []).map((b) => b.id).sort().join(",");
-			checks.equal(snesIds, "a,b,down,l,left,pause,r,right,select,start,up,x,y", "SNES layout includes X/Y and L/R");
+			checks.equal(snesIds, "a,b,down,fast_forward,l,left,pause,r,rewind,right,select,start,up,x,y", "SNES layout includes X/Y and L/R plus transport controls");
 			snap = await waitForSnapshot(page, (s) => s.frames_presented >= 20, 20000, "SNES frames");
 			checks.ok(snap.frames_presented >= 20, "Snes9x renders frames after a touch launch (" + snap.frames_presented + ")");
 			await page.screenshot({ path: path.join(projectRoot, "build", "screenshots", "touch_snes_gamepad.png") });

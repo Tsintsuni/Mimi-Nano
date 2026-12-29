@@ -19,11 +19,13 @@ async function main() {
 		await waitForApp(page, 90000);
 		const title = await page.title();
 		checks.equal(title, "Mimi Nano", "document title is Mimi Nano");
+		const htmlLang = await page.evaluate(() => document.documentElement.lang);
+		checks.equal(htmlLang, "es-MX", "document language is es-MX");
 		const ping = await page.evaluate(() => window.MimiBridge.ping());
 		checks.equal(ping, "pong", "MimiBridge.ping() === pong");
 		let snap = await snapshot(page);
 		checks.ok(!!snap && snap.screen === "home", "debug/tests hook reports home screen");
-		checks.equal(snap.locale, "en", "default locale is en");
+		checks.equal(snap.locale, "es_MX", "default locale is Mexican Spanish (es_MX)");
 		checks.ok(Number(snap.boot_count) >= 1, "boot probe wrote user:// counter (" + snap.boot_count + ")");
 		checks.ok(Array.isArray(snap.jsErrors) && snap.jsErrors.length === 0, "no JS errors captured by bridge");
 		checks.ok(snap.viewport && snap.viewport[0] === 1280, "viewport metrics reported");

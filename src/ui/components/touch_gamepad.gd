@@ -9,6 +9,8 @@
 ## Layout math lives in the pure TouchLayout model (src/ui/models/touch_layout.gd).
 
 signal pause_requested
+signal transport_pressed(action: String)
+signal transport_released(action: String)
 
 const TouchLayout = preload("res://src/ui/models/touch_layout.gd")
 const PlayerLayout = preload("res://src/ui/models/player_layout.gd")
@@ -21,6 +23,7 @@ var _system := "NES"
 var _layout: Dictionary = {"buttons": [], "opacity": 0.65, "scale": 1.0, "system": "NES"}
 var _finger_button: Dictionary = {} # finger index -> button id ("" while sliding outside)
 var _finger_pause := -1
+var _transport_fingers: Dictionary = {} # "rewind"/"fast_forward" -> finger index
 var _pressed: Dictionary = {} # retro id -> true
 var _safe_css: Dictionary = {"left": 0.0, "top": 0.0, "right": 0.0, "bottom": 0.0}
 var _area_video_rect := Rect2()
@@ -148,12 +151,16 @@ func _on_external_state_changed(_mode: int) -> void:
 # ---- queries (Player / tests) ----------------------------------------------
 
 func reset_state() -> void:
-	if _finger_button.is_empty() and _pressed.is_empty() and _finger_pause == -1:
+	if _finger_button.is_empty() and _pressed.is_empty() and _finger_pause == -1 and _transport_fingers.is_empty():
 		return
+	var held_transport: Array = _transport_fingers.keys()
 	_finger_button.clear()
 	_finger_pause = -1
+	_transport_fingers.clear()
 	_pressed.clear()
 	queue_redraw()
+	for raw: Variant in held_transport:
+		transport_released.emit(str(raw))
 
 
 func is_button_down(retro_button: int) -> bool:
@@ -222,6 +229,8 @@ func _handle_down(index: int, position: Vector2) -> void:
 		# Emit only after our own state is consistent: the Player pauses and
 		# resets/hides the gamepad synchronously in the signal handler.
 		pause_requested.emit()
+	elif id == "rewind" or id == "fast_forward":
+		transport_pressed.emit(id)
 
 
 func _handle_up(index: int) -> void:
@@ -238,9 +247,9 @@ func _handle_drag(index: int, position: Vector2) -> void:
 	if not _finger_button.has(index):
 		return
 	var current_id := str(_finger_button.get(index, ""))
-	if current_id == "pause":
-		# Keep the pause button as a press-release control; sliding away does
-		# not silently release or re-trigger it mid-gesture.
+	if current_id == "pause" or current_id == "rewind" or current_id == "fast_forward":
+		# Pause and transport buttons are press-release controls; sliding away
+		# does not silently release or re-trigger them mid-gesture.
 		return
 	var button := TouchLayout.button_at(_layout, position)
 	var next_id := str(button.get("id", "")) if not button.is_empty() else ""
@@ -271,6 +280,8 @@ func _handle_drag(index: int, position: Vector2) -> void:
 func _is_button_held_by_other(id: String, except_finger: int) -> bool:
 	if id == "pause":
 		return _finger_pause != -1 and _finger_pause != except_finger
+	if _transport_fingers.has(id):
+		return int(_transport_fingers[id]) != except_finger
 	for finger: Variant in _finger_button:
 		if int(finger) == except_finger:
 			continue
@@ -284,6 +295,13 @@ func _press_button_for_finger(index: int, id: String) -> bool:
 		if _finger_pause != -1:
 			return false
 		_finger_pause = index
+		return true
+	if id == "rewind" or id == "fast_forward":
+		if _transport_fingers.has(id):
+			return false
+		if _is_button_held_by_other(id, index):
+			return false
+		_transport_fingers[id] = index
 		return true
 	var button := TouchLayout.button_by_id(_layout, id)
 	if button.is_empty():
@@ -299,6 +317,11 @@ func _release_button_for_finger(_index: int, id: String) -> void:
 	if id == "pause":
 		if _finger_pause != -1:
 			_finger_pause = -1
+		return
+	if id == "rewind" or id == "fast_forward":
+		if _transport_fingers.has(id):
+			_transport_fingers.erase(id)
+			transport_released.emit(id)
 		return
 	var button := TouchLayout.button_by_id(_layout, id)
 	if button.is_empty():
@@ -349,7 +372,8 @@ func _draw() -> void:
 		if group == "dpad":
 			_draw_dpad_arrow(rect, id, text_color)
 			continue
-		var label := str(button.get("label", ""))
+		var label_key := str(button.get("label_key", ""))
+		var label := Locale.t(label_key) if not label_key.is_empty() else str(button.get("label", ""))
 		if label.is_empty() or font == null:
 			continue
 		var font_size := MimiThemeFactory.SMALL_FONT_SIZE
@@ -357,6 +381,12 @@ func _draw() -> void:
 			font_size = MimiThemeFactory.FONT_SIZE
 		if group == "meta":
 			font_size = MimiThemeFactory.SMALL_FONT_SIZE
+		if group == "transport":
+			# Long localized labels must fit inside the touch target: shrink
+			# the pixel font (down to 8) until it fits with 8 px padding.
+			font_size = MimiThemeFactory.SMALL_FONT_SIZE
+			while font_size > 8 and font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > rect.size.x - 8.0:
+				font_size -= 1
 		var text_width := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
 		var pos := Vector2(rect.position.x + (rect.size.x - text_width) * 0.5, rect.position.y + (rect.size.y - font.get_height(font_size)) * 0.5 + font.get_ascent(font_size))
 		draw_string(font, pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, text_color)
@@ -365,6 +395,8 @@ func _draw() -> void:
 func _is_button_pressed(id: String, button: Dictionary) -> bool:
 	if id == "pause":
 		return _finger_pause != -1
+	if id == "rewind" or id == "fast_forward":
+		return _transport_fingers.has(id)
 	var retro := int(button.get("libretro", -1))
 	return retro >= 0 and bool(_pressed.get(retro, false))
 
@@ -395,6 +427,7 @@ func get_ui_state() -> Dictionary:
 		"pressed": _pressed.duplicate(),
 		"pause_down": _finger_pause != -1,
 		"finger_pause": _finger_pause,
+		"transport_held": _transport_fingers.duplicate(),
 		"active_touch_count": get_active_touch_count(),
 		"visible": visible,
 		"safe_css": _safe_css.duplicate(),

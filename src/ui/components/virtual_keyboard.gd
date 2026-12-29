@@ -385,6 +385,11 @@ func _finish_cancelled() -> void:
 	_finish(false)
 
 
+## Public cancel used by the app-level Android back gesture.
+func cancel() -> void:
+	_finish_cancelled()
+
+
 func _finish(accepted: bool) -> void:
 	if not visible:
 		return

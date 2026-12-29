@@ -424,7 +424,7 @@ func _test_models() -> void:
 
 
 func _expected_touch_ids(system: String) -> Array:
-	var ids := ["up", "down", "left", "right", "a", "b", "select", "start", "pause"]
+	var ids := ["up", "down", "left", "right", "a", "b", "select", "start", "pause", "rewind", "fast_forward"]
 	if system == "SNES":
 		ids.append_array(["x", "y", "l", "r"])
 	elif system == "Game Boy Advance":
@@ -579,10 +579,10 @@ func _test_touch_layout() -> void:
 		_check(port_ok, "touch layout %s: portrait deck is below the video, exact ids, no overlap, >= 48px, inside safe area" % system)
 		_check(port_primary, "touch layout %s: every portrait touch control is >= 48 logical px" % system)
 	# Button counts / default options.
-	_check((TouchLayout.build("NES").get("buttons", []) as Array).size() == 9, "NES layout has 9 buttons")
-	_check((TouchLayout.build("Game Boy", 65, 100, {}).get("buttons", []) as Array).size() == 9, "Game Boy layout has 9 buttons")
-	_check((TouchLayout.build("SNES").get("buttons", []) as Array).size() == 13, "SNES layout has 13 buttons")
-	_check((TouchLayout.build("Game Boy Advance").get("buttons", []) as Array).size() == 11, "GBA layout has 11 buttons")
+	_check((TouchLayout.build("NES").get("buttons", []) as Array).size() == 11, "NES layout has 11 buttons")
+	_check((TouchLayout.build("Game Boy", 65, 100, {}).get("buttons", []) as Array).size() == 11, "Game Boy layout has 11 buttons")
+	_check((TouchLayout.build("SNES").get("buttons", []) as Array).size() == 15, "SNES layout has 15 buttons")
+	_check((TouchLayout.build("Game Boy Advance").get("buttons", []) as Array).size() == 13, "GBA layout has 13 buttons")
 	# Scale grows buttons.
 	var a80: Rect2 = TouchLayout.button_by_id(TouchLayout.build("SNES", 65, 80, { "size": Vector2(914, 411) }), "a").get("rect", Rect2())
 	var a130: Rect2 = TouchLayout.button_by_id(TouchLayout.build("SNES", 65, 130, { "size": Vector2(914, 411) }), "a").get("rect", Rect2())
