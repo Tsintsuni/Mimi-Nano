@@ -1447,4 +1447,4 @@ Final verification (2026-12-29): `scripts/test_all.ps1` ALL SUITES PASSED
 final build: `phone_controls` 41/41 (portrait audio pipeline 254.2 ms vs
 video delay 234.2 ms, residual 20 ms), `phone_responsive` 35/35,
 `phone_matrix` 149/149, `phone_shader` 12/12 landscape + 12/12 portrait,
-`phone_installed` 50/50, `phone_roms` 103/103 unique titles.
+`phone_installed` 51/51, `phone_roms` 103/103 unique titles.

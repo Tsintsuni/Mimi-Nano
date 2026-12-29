@@ -559,12 +559,13 @@ App code commit `d84af60` (Pages origin `https://tsintsuni.github.io/Mimi-Nano/`
   `startup_state=1` + frames + audio, paused with the touch Menú button and
   exited via pause menu. **103/103 unique titles, 0 failures, 0 retries**
   (`PASS phone_roms: 8/8`, `build/screenshots/phone/roms_report.json`).
-- **Installed WebAPK (`phone_installed.mjs` 50/50 on the Pages origin):**
+- **Installed WebAPK (`phone_installed.mjs` 51/51 on the Pages origin, commit `d2a5bf3`):**
   standalone window 411x817 portrait, `es_MX`, bottom nav, 103-title library,
-  transport dock, audio pipeline 297 ms vs video delay 277 ms, rotation,
-  pause/exit, then airplane mode + cold start from the home-screen icon with
-  all 103 titles and an offline GBA (mGBA) launch; offline service worker
-  cache 35 entries.
+  transport dock, audio pipeline 297 ms vs video delay 277 ms, rotation (standalone 817x383 landscape: video 365.6x329 at x=225.7,y=54,
+  11 controls in the top strip + side panels with 0 overlaps), pause/exit,
+  then airplane mode + cold start from the home-screen icon with all 103
+  titles and an offline GBA (mGBA) launch; offline service worker cache 35
+  entries (`Mimi Nano-sw-cache-1798524634|2485433`).
 - **Full phone matrix (`phone_matrix.mjs` 149/149, default 30 s perf):**
   includes Synthetic GB/NES/SNES/GBA import via DocumentsUI, portrait and
   landscape controls/layout, audio/video pipeline, touch input reaching cores,
@@ -589,5 +590,22 @@ smoke 4/4 (Gambatte, mGBA, Nestopia, Snes9x); `pwa_smoke` 32/32;
 `media_settings` 11/11; `responsive_flow` 80/80; `touch_home` 33/33;
 `transport_flow` 27/27; `core_matrix` 76/76. Phone: `phone_controls` 41/41,
 `phone_responsive` 35/35, `phone_matrix` 149/149 (30 s perf per core),
-`phone_shader` 12/12 landscape and 12/12 portrait, `phone_installed` 50/50,
+`phone_shader` 12/12 landscape and 12/12 portrait, `phone_installed` 51/51,
 `phone_roms` 103/103 unique titles (8/8 checks).
+
+
+### Final Pages deployment (commit `d2a5bf3caca6`)
+
+- Published `build/web` (44 files, 61,237,407 bytes, 0 ROM/archive/log files;
+  all four core `.js`/`.wasm` modules present) to orphan `gh-pages` with
+  corresponding source `/source/mimi-nano-source-d2a5bf3caca6.tar.gz` (20 MB
+  compressed, repo tree + four pinned/patched core source trees).
+- Live Pages probe (`pages_smoke` 11/11 on desktop Edge): es-MX html/manifest,
+  SW scope `https://tsintsuni.github.io/Mimi-Nano/`, cache
+  `Mimi Nano-sw-cache-1798524634|2485433` (35 precache entries, all subpath
+  URLs), `version.json` matches `d2a5bf3caca6`, `licenses.html` +
+  `licenses/GPL-2.0.txt` 200, source archive 20,929,183 bytes 200, offline
+  reload renders Home, 0 console errors.
+- Installed WebAPK updated to `d2a5bf3` and re-verified: `phone_installed`
+  51/51, including portrait/landscape non-overlap and airplane-mode cold start
+  with the 103-title library.

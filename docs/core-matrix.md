@@ -164,7 +164,7 @@ menu: **103/103 unique titles, 0 failures, 0 retries** (`roms_report.json`,
 | **Total** | | **103** | **103** | **0** | **0** |
 
 Additional real-phone checks (`phone_controls.mjs` 41/41, `phone_matrix.mjs`
-149/149, `phone_responsive.mjs` 35/35, `phone_installed.mjs` 50/50):
+149/149, `phone_responsive.mjs` 35/35, `phone_installed.mjs` 51/51):
 
 | Check | Result |
 | --- | --- |
