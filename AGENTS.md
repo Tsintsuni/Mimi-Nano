@@ -1583,5 +1583,5 @@ video delay 234.2 ms, residual 20 ms), `phone_responsive` 35/35,
   (1,265,841 B) to Android Downloads. Full phone DocumentsUI import was
   interrupted when the test device was rebooted and locked (needs user
   unlock); desktop `save_backup.mjs` covers the import flow end to end.
-  Pages deployed commit `61e3fdb` (`version.json` and `flash_metric.js`
+  Pages deployed final commit `f4b84b5` (`version.json` and `flash_metric.js`
   verified live).
