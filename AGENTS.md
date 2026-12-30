@@ -1579,9 +1579,11 @@ video delay 234.2 ms, residual 20 ms), `phone_responsive` 35/35,
   `core_matrix` 76.
 - **Phone / Pages:** `phone_responsive` 42/42 on the local build; phone Flash
   protection bottom-sheet selection and real Strong dimming matched the App
-  exposure; an on-device export saved `MimiNano-Saves-20261229-1736.zip`
-  (1,265,841 B) to Android Downloads. Full phone DocumentsUI import was
-  interrupted when the test device was rebooted and locked (needs user
-  unlock); desktop `save_backup.mjs` covers the import flow end to end.
-  Pages deployed final commit `f4b84b5` (`version.json` and `flash_metric.js`
-  verified live).
+  exposure; a real adb tap exported
+  `/sdcard/Download/MimiNano-Saves-20261229-1802.zip` (1,293,711 B) to Android
+  Downloads (CDP-synthetic touches are ignored by Chrome for blob downloads);
+  selecting it in DocumentsUI previewed 5 matched games (2 replaced saves, 1
+  new state, 4 replaced states), confirmation restored 2 saves + 5 states, and
+  relaunching the game delivered the restored SRAM to the core with state slot
+  0 present (phone feature verification 15/15). Pages deployed final commit
+  `f4b84b5` (`version.json` and `flash_metric.js` verified live).

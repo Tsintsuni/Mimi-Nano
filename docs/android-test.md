@@ -707,13 +707,14 @@ smoke 4/4 (Gambatte, mGBA, Nestopia, Snes9x); `pwa_smoke` 32/32;
   the 3-option bottom sheet selected Fuerte/Estándar, real Game Boy palette
   frames produced luminance and dimmed exposure matching the App post-process
   (`0.4053` / `0.3378`), and Off stayed at 1.0/bypassed in desktop E2E.
-  Export on the phone produced
-  `/sdcard/Download/MimiNano-Saves-20261229-1736.zip` (1,265,841 bytes),
-  listed in Chrome Downloads. The full on-device import DocumentsUI pass was
-  not completed: the test phone was rebooted while troubleshooting Android
-  Chrome's download prompts and remained at its secure lock screen requiring
-  user unlock; the import flow itself is covered end to end on desktop and in
-  a fresh profile by `save_backup.mjs`.
+  A real on-device tap (adb) exported
+  `/sdcard/Download/MimiNano-Saves-20261229-1802.zip` (1,293,711 bytes);
+  Chrome's download flow ignores CDP-synthetic touches for blob downloads,
+  while real touches succeed. Selecting that downloaded ZIP in DocumentsUI
+  opened the import preview (5 matched games, 2 replaced saves, 1 new state,
+  4 replaced states), confirmation restored 2 saves + 5 states, and relaunching
+  the game fed the restored battery save into the core with state slot 0
+  present (phone feature verification 15/15).
 - **Pages deployment (final commit `f4b84b5`):** `scripts\deploy_pages.ps1`
   exported the build (code commit `61e3fdb` plus verification notes),
   verified 0 forbidden files, published `https://tsintsuni.github.io/Mimi-Nano/`
