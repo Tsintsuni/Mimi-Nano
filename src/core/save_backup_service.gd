@@ -54,6 +54,14 @@ func export_all(games: Array) -> Dictionary:
 		var game_specs: Array = []
 		if save_size > 0:
 			game_specs.append({ "path": SaveBackup.save_path(rom_id), "source": save_disk, "size": save_size })
+		var rtc_disk := "%s/%s.rtc" % [SAVES_DIR, rom_id]
+		var rtc_size := 0
+		if FileAccess.file_exists(rtc_disk):
+			rtc_size = FileAccess.get_size(rtc_disk)
+			if rtc_size > SaveBackup.MAX_BACKUP_FILE_BYTES:
+				return { "ok": false, "error": "too_large" }
+			if rtc_size > 0:
+				game_specs.append({ "path": SaveBackup.rtc_path(rom_id), "source": rtc_disk, "size": rtc_size })
 		for slot in SaveBackup.SLOT_COUNT:
 			var state_disk: String = store.state_read_path(slot)
 			if not FileAccess.file_exists(state_disk):
@@ -87,7 +95,7 @@ func export_all(games: Array) -> Dictionary:
 					"path": SaveBackup.thumb_path(rom_id, slot),
 					"source": thumb_disk, "size": thumb_size,
 				})
-		if save_size <= 0 and slots.is_empty():
+		if save_size <= 0 and slots.is_empty() and rtc_size <= 0:
 			continue
 		game_entries.append({
 			"rom_id": rom_id,
@@ -95,6 +103,7 @@ func export_all(games: Array) -> Dictionary:
 			"system": system,
 			"core": str(game.get("core", "")),
 			"save_size": save_size,
+			"rtc_size": rtc_size,
 			"slots": slots,
 		})
 		specs.append_array(game_specs)
@@ -178,11 +187,13 @@ func build_plan(manifest: Dictionary, games: Array) -> Dictionary:
 		var store := StateStore.new(str(game.get("path", "")), str(game.get("system", "")), str(game.get("title", "")))
 		var save_path := "%s/%s.srm" % [SAVES_DIR, rom_id]
 		var save_exists := FileAccess.file_exists(save_path) and FileAccess.get_size(save_path) > 0
+		var rtc_path := "%s/%s.rtc" % [SAVES_DIR, rom_id]
+		var rtc_exists := FileAccess.file_exists(rtc_path) and FileAccess.get_size(rtc_path) > 0
 		var slots: Array = []
 		for slot in SaveBackup.SLOT_COUNT:
 			var state_path: String = store.state_read_path(slot)
 			slots.append(FileAccess.file_exists(state_path) and FileAccess.get_size(state_path) > 0)
-		local_state[rom_id] = { "save_exists": save_exists, "slots": slots }
+		local_state[rom_id] = { "save_exists": save_exists, "rtc_exists": rtc_exists, "slots": slots }
 	return SaveBackup.build_import_plan(manifest, games, local_state)
 
 
@@ -208,6 +219,12 @@ func apply_plan(plan: Dictionary) -> Dictionary:
 			save_bytes = _take_file(SaveBackup.save_path(rom_id))
 			if save_bytes.size() != int(save_info.get("size", -1)) or save_bytes.is_empty():
 				return { "ok": false, "error": "missing_file" }
+		var rtc_info: Dictionary = match.get("rtc", {})
+		var rtc_bytes := PackedByteArray()
+		if bool(rtc_info.get("present", false)):
+			rtc_bytes = _take_file(SaveBackup.rtc_path(rom_id))
+			if rtc_bytes.size() != int(rtc_info.get("size", -1)) or rtc_bytes.is_empty():
+				return { "ok": false, "error": "missing_file" }
 		var slot_payloads: Array = []
 		for raw_slot: Variant in match.get("slots", []):
 			if not (raw_slot is Dictionary):
@@ -225,10 +242,11 @@ func apply_plan(plan: Dictionary) -> Dictionary:
 				if thumb_bytes.size() != int(slot.get("thumb_size", -1)) or thumb_bytes.is_empty():
 					return { "ok": false, "error": "missing_file" }
 			slot_payloads.append({ "meta": slot, "state": state_bytes, "thumb": thumb_bytes })
-		fetched.append({ "match": match, "save": save_bytes, "slots": slot_payloads })
+		fetched.append({ "match": match, "save": save_bytes, "rtc": rtc_bytes, "slots": slot_payloads })
 	var games_written := 0
 	var saves_written := 0
 	var states_written := 0
+	var rtcs_written := 0
 	for raw_entry: Variant in fetched:
 		var entry: Dictionary = raw_entry
 		var match: Dictionary = entry.get("match", {})
@@ -239,6 +257,12 @@ func apply_plan(plan: Dictionary) -> Dictionary:
 			if not Storage.write_bytes_atomic(save_dest, save_bytes, false):
 				return { "ok": false, "error": "write_failed" }
 			saves_written += 1
+		var rtc_bytes: PackedByteArray = entry.get("rtc", PackedByteArray())
+		if not rtc_bytes.is_empty():
+			var rtc_dest := "%s/%s.rtc" % [SAVES_DIR, rom_id]
+			if not Storage.write_bytes_atomic(rtc_dest, rtc_bytes, false):
+				return { "ok": false, "error": "write_failed" }
+			rtcs_written += 1
 		var slot_payloads: Array = entry.get("slots", [])
 		if not slot_payloads.is_empty():
 			var store := StateStore.new(
@@ -268,6 +292,13 @@ func apply_plan(plan: Dictionary) -> Dictionary:
 			var merged_meta := SaveBackup.merge_slot_metadata(existing_meta, imported_slots)
 			if not Storage.write_text_atomic(store.meta_path(), JSON.stringify(merged_meta), true):
 				return { "ok": false, "error": "write_failed" }
+		# Restored saves/states supersede any automatic quick-resume snapshot.
+		var resume_store := StateStore.new(
+			str(match.get("local_path", "rom://%s" % rom_id)),
+			str(match.get("system", "")),
+			str(match.get("title", ""))
+		)
+		resume_store.delete_resume_state()
 		games_written += 1
 	JsEnv.force_fs_sync()
 	return {
@@ -275,4 +306,5 @@ func apply_plan(plan: Dictionary) -> Dictionary:
 		"games": games_written,
 		"saves": saves_written,
 		"states": states_written,
+		"rtcs": rtcs_written,
 	}

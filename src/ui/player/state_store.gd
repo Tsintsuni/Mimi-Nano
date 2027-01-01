@@ -66,6 +66,42 @@ func meta_path() -> String:
 	return "%s/%s.meta.json" % [STATE_DIR, key]
 
 
+## Quick-resume snapshot (outside the 4 user-visible slots so the gallery and
+## save backups never mix it with manual saves).
+func resume_state_path() -> String:
+	return "%s/%s.resume.state" % [STATE_DIR, key]
+
+
+func resume_meta_path() -> String:
+	return "%s/%s.resume.json" % [STATE_DIR, key]
+
+
+func has_resume_state() -> bool:
+	var state_path := resume_state_path()
+	return (
+		FileAccess.file_exists(state_path)
+		and FileAccess.get_size(state_path) > 0
+		and FileAccess.file_exists(resume_meta_path())
+	)
+
+
+func load_resume_meta() -> Dictionary:
+	return _read_json_dict(resume_meta_path())
+
+
+func write_resume_meta(entry: Dictionary) -> bool:
+	DirAccess.make_dir_recursive_absolute(STATE_DIR)
+	return _write_json_dict(resume_meta_path(), entry)
+
+
+func delete_resume_state() -> void:
+	_remove_if_exists(resume_state_path())
+	_remove_if_exists(resume_state_path() + ".bak")
+	_remove_if_exists(resume_meta_path())
+	_remove_if_exists(resume_meta_path() + ".bak")
+	Config.flush_web_fs()
+
+
 func has_slot(slot: int) -> bool:
 	return FileAccess.file_exists(state_write_path(slot)) or FileAccess.file_exists(state_write_path(slot) + ".bak") or FileAccess.file_exists(legacy_state_path(slot))
 

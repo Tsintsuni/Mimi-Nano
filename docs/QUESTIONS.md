@@ -14,7 +14,11 @@ Only open items live here. Resolved items are summarized at the bottom.
    adds the same lag to touch-to-screen response on that device. A lower
    latency audio path would need a native wrapper or a different browser/device
    (on desktop-class output latency the automatic video delay is <70 ms). See
-   `docs/android-test.md` for measured numbers.
+   `docs/android-test.md` for measured numbers. Follow-up 38 adds a Settings
+   choice: **Audio latency** = `Sincronizado` (default, full video delay),
+   `Equilibrado` (half delay) or `Baja latencia` (no video delay, minimum
+   scheduling lead: touch response is immediate but the device's output
+   latency is audible as A/V offset).
 
 ## Resolved during the build
 

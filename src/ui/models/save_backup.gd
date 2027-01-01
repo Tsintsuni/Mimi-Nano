@@ -18,6 +18,12 @@ static func save_path(rom_id: String) -> String:
 	return "saves/%s.srm" % rom_id
 
 
+## Optional RTC (real-time clock) bytes for cartridge-clock games. Older
+## backups have no rtc_size and simply omit the file.
+static func rtc_path(rom_id: String) -> String:
+	return "saves/%s.rtc" % rom_id
+
+
 static func state_path(rom_id: String, slot: int) -> String:
 	return "states/%s/slot%d.state" % [rom_id, slot]
 
@@ -85,6 +91,11 @@ static func sanitize_manifest(raw: Variant) -> Dictionary:
 		var save_size := _to_int(game_in.get("save_size", 0), -1)
 		if save_size < 0 or save_size > MAX_BACKUP_FILE_BYTES:
 			return {}
+		var rtc_size := 0
+		if game_in.has("rtc_size"):
+			rtc_size = _to_int(game_in.get("rtc_size", 0), -1)
+			if rtc_size < 0 or rtc_size > MAX_BACKUP_FILE_BYTES:
+				return {}
 		var raw_slots: Variant = game_in.get("slots", null)
 		if not (raw_slots is Array):
 			return {}
@@ -122,7 +133,7 @@ static func sanitize_manifest(raw: Variant) -> Dictionary:
 				"has_thumb": has_thumb,
 				"thumb_size": thumb_size,
 			})
-		if save_size == 0 and slots.is_empty():
+		if save_size == 0 and rtc_size == 0 and slots.is_empty():
 			return {}
 		slots.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["slot"]) < int(b["slot"]))
 		games.append({
@@ -131,6 +142,7 @@ static func sanitize_manifest(raw: Variant) -> Dictionary:
 			"system": _clean_text(game_in.get("system", ""), 64, ""),
 			"core": _clean_text(game_in.get("core", ""), 128, ""),
 			"save_size": save_size,
+			"rtc_size": rtc_size,
 			"slots": slots,
 		})
 	return {
@@ -165,6 +177,8 @@ static func manifest_files(manifest: Dictionary) -> Array:
 		var save_size := int(game.get("save_size", 0))
 		if save_size > 0:
 			files.append({ "path": save_path(rom_id), "kind": "save", "rom_id": rom_id, "slot": -1, "size": save_size })
+		if int(game.get("rtc_size", 0)) > 0:
+			files.append({ "path": rtc_path(rom_id), "kind": "rtc", "rom_id": rom_id, "slot": -1, "size": int(game.get("rtc_size", 0)) })
 		for raw_slot: Variant in game.get("slots", []):
 			if not (raw_slot is Dictionary):
 				continue
@@ -202,8 +216,11 @@ static func build_import_plan(manifest: Dictionary, local_games: Array, local_st
 		"replaced_saves": 0,
 		"new_states": 0,
 		"replaced_states": 0,
+		"new_rtcs": 0,
+		"replaced_rtcs": 0,
 		"save_count": 0,
 		"state_count": 0,
+		"rtc_count": 0,
 	}
 	for raw_backup_game: Variant in manifest.get("games", []):
 		if not (raw_backup_game is Dictionary):
@@ -238,6 +255,20 @@ static func build_import_plan(manifest: Dictionary, local_games: Array, local_st
 				counts["replaced_saves"] = int(counts["replaced_saves"]) + 1
 			else:
 				counts["new_saves"] = int(counts["new_saves"]) + 1
+		var rtc_size := int(backup_game.get("rtc_size", 0))
+		var rtc_exists := bool(state_info.get("rtc_exists", false))
+		var rtc_plan := {
+			"present": rtc_size > 0,
+			"size": rtc_size,
+			"is_new": rtc_size > 0 and not rtc_exists,
+			"replace": rtc_size > 0 and rtc_exists,
+		}
+		if rtc_size > 0:
+			counts["rtc_count"] = int(counts["rtc_count"]) + 1
+			if rtc_exists:
+				counts["replaced_rtcs"] = int(counts["replaced_rtcs"]) + 1
+			else:
+				counts["new_rtcs"] = int(counts["new_rtcs"]) + 1
 		var slots_plan: Array = []
 		for raw_slot: Variant in backup_game.get("slots", []):
 			if not (raw_slot is Dictionary):
@@ -267,6 +298,7 @@ static func build_import_plan(manifest: Dictionary, local_games: Array, local_st
 			"system": str(local.get("system", backup_game.get("system", ""))),
 			"backup_title": str(backup_game.get("title", "")),
 			"save": save_plan,
+			"rtc": rtc_plan,
 			"slots": slots_plan,
 		})
 		counts["matched_games"] = int(counts["matched_games"]) + 1

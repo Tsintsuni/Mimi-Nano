@@ -1,14 +1,18 @@
 extends Node
 
 ## Per-core option persistence and definition cache (web version).
-## User overrides live in Config.core_options keyed by core base name; option
-## definitions are reported by the running core over the worker bridge and
-## cached under user://cache/core_options/<core>.json so Settings can show
-## them before a launch. There is no isolated native probe on web.
+## Global overrides live in Config.core_options keyed by core base name;
+## per-game overrides live in Config.game_core_options keyed by ROM SHA-256
+## and take precedence over the global ones. Option definitions are reported
+## by the running core over the worker bridge and cached under
+## user://cache/core_options/<core>.json so Settings can show them before a
+## launch. There is no isolated native probe on web.
 ##
 ## Cache file schema (version 1):
 ##   { "version": 1, "core": "<core base name>", "definitions": [ ... ] }
 ## Definitions use the same shape as WebHost.get_core_option_definitions().
+## The cache keeps the core's English definitions; display code localizes
+## them through CoreOptionsI18n with the current UI language.
 
 signal overrides_changed(core_key: String)
 
@@ -17,14 +21,17 @@ const CACHE_VERSION := 1
 const Storage = preload("res://src/core/storage.gd")
 const CoreOptionsCache = preload("res://src/core/core_options_cache.gd")
 const CoreCatalog = preload("res://src/core/core_catalog.gd")
+const CoreOptionsI18n = preload("res://src/core/core_options_i18n.gd")
 
 var _overrides: Dictionary = {}
+var _game_overrides: Dictionary = {}
 var _cache: Dictionary = {}
 var _probe_state := 0
 
 
 func _ready() -> void:
 	_overrides = Config.get_core_options()
+	_game_overrides = Config.get_game_core_options()
 	Config.changed.connect(_on_config_changed)
 
 
@@ -33,9 +40,10 @@ func _exit_tree() -> void:
 
 
 func _on_config_changed(key: String) -> void:
-	if key != "core_options":
-		return
-	_overrides = Config.get_core_options()
+	if key == "core_options":
+		_overrides = Config.get_core_options()
+	elif key == "game_core_options":
+		_game_overrides = Config.get_game_core_options()
 
 
 func core_identifier(core_path: String) -> String:
@@ -73,13 +81,65 @@ func clear_overrides(core_key: String) -> bool:
 	return saved
 
 
-## Applies stored user overrides after recommended defaults, before start.
-func apply_overrides(host: Variant, core_path: String) -> void:
+## Applies stored overrides after recommended defaults, before start. Global
+## overrides apply first and per-game overrides (when game_id is given) win.
+func apply_overrides(host: Variant, core_path: String, game_id: String = "") -> void:
 	if host == null:
 		return
 	var overrides := get_overrides(core_identifier(core_path))
 	for key: String in overrides:
 		host.set_core_option(key, str(overrides[key]))
+	if not game_id.is_empty():
+		var game := get_game_overrides(game_id)
+		for key: String in game:
+			host.set_core_option(key, str(game[key]))
+
+
+## Extracts the ROM SHA-256 id from a `rom://<id>` content path.
+static func game_id_from_rom_path(rom_path: String) -> String:
+	if rom_path.begins_with("rom://"):
+		return rom_path.substr("rom://".length())
+	return ""
+
+
+func get_game_overrides(game_id: String) -> Dictionary:
+	if game_id.is_empty() or not _game_overrides.has(game_id) or not _game_overrides[game_id] is Dictionary:
+		return {}
+	return (_game_overrides[game_id] as Dictionary).duplicate(true)
+
+
+func set_game_override(game_id: String, option_key: String, value: String) -> bool:
+	if game_id.is_empty() or option_key.is_empty():
+		return false
+	var updated := _game_overrides.duplicate(true)
+	if not updated.has(game_id) or not updated[game_id] is Dictionary:
+		updated[game_id] = {}
+	(updated[game_id] as Dictionary)[option_key] = value
+	var saved := Config.set_game_core_options(updated)
+	if saved:
+		overrides_changed.emit(game_id)
+	return saved
+
+
+func clear_game_overrides(game_id: String) -> bool:
+	if game_id.is_empty() or not _game_overrides.has(game_id):
+		return false
+	var updated := _game_overrides.duplicate(true)
+	updated.erase(game_id)
+	var saved := Config.set_game_core_options(updated)
+	if saved:
+		overrides_changed.emit(game_id)
+	return saved
+
+
+## Drops stored per-game overrides when a game is deleted from the library.
+func clear_for_game(game_id: String) -> void:
+	clear_game_overrides(game_id)
+
+
+## Display copy of core definitions translated for the current UI locale.
+func localize_definitions(core_key: String, definitions: Array) -> Array:
+	return CoreOptionsI18n.localize(core_key, definitions, Locale.current_locale)
 
 
 func get_recommended_for(core_key: String) -> Dictionary:
@@ -89,11 +149,13 @@ func get_recommended_for(core_key: String) -> Dictionary:
 	return {}
 
 
-## Effective option values for UI: override > recommended > definition default.
-func get_effective_values(core_path: String, definitions: Array) -> Dictionary:
+## Effective option values for UI: game override > global override >
+## recommended > definition default.
+func get_effective_values(core_path: String, definitions: Array, game_id: String = "") -> Dictionary:
 	var core_key := core_identifier(core_path)
 	var recommended := get_recommended_for(core_key)
 	var overrides := get_overrides(core_key)
+	var game := get_game_overrides(game_id)
 	var values := {}
 	for raw_definition: Variant in definitions:
 		if not raw_definition is Dictionary:
@@ -107,6 +169,8 @@ func get_effective_values(core_path: String, definitions: Array) -> Dictionary:
 			value = str(recommended[key])
 		if overrides.has(key):
 			value = str(overrides[key])
+		if game.has(key):
+			value = str(game[key])
 		values[key] = value
 	return values
 

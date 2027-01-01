@@ -59,16 +59,17 @@ async function captureLocale(browser, server, tag, locale) {
 	await shot("settings_top");
 	await press(page, Array(9).fill("ArrowDown"), 80);
 	await shot("settings_mid");
-	await press(page, Array(12).fill("ArrowDown"), 70);
+	await press(page, Array(17).fill("ArrowDown"), 70);
 	await shot("settings_bottom");
-	// Manage games: focus about (last), Up x2 -> manage_games
-	await press(page, ["ArrowUp", "ArrowUp", "Enter"]);
+	// Manage games: focus about (last), Up x7 -> manage_games
+	await press(page, Array(7).fill("ArrowUp"), 70);
+	await press(page, ["Enter"]);
 	await sleep(500);
 	await shot("manage_games");
 	await press(page, ["Escape"]);
 	await sleep(250);
 	// Settings -> About (last row)
-	await press(page, [...Array(6).fill("ArrowDown"), "Enter"], 90);
+	await press(page, [...Array(7).fill("ArrowDown"), "Enter"], 90);
 	await sleep(400);
 	await shot("about");
 	await press(page, ["Escape"]);
@@ -134,7 +135,7 @@ async function captureLocale(browser, server, tag, locale) {
 	// Settings -> Core options list (now cached) and panel
 	await press(page, ["v"]);
 	await waitForSnapshot(page, (s) => s.screen === "settings", 8000, "settings 2");
-	await press(page, [...Array(8).fill("ArrowDown"), "Enter"], 80);
+	await press(page, [...Array(14).fill("ArrowDown"), "Enter"], 80);
 	await sleep(500);
 	await shot("core_options_list");
 	await press(page, ["Enter"]);

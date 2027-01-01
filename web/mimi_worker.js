@@ -53,6 +53,18 @@ var rewindStartIndex = -1;
 var rewindNextAt = 0;
 
 var sramLast = null;
+var rtcLast = null;
+var RTC_SNAPSHOT_EVERY_FRAMES = 30;
+
+// Battery diagnostics: tick/log-poll counters reported once per second while
+// the loop is awake (no extra timer). While paused nothing runs, so the bridge
+// counters stop growing; while playing ticks track the frame deadline (~30-60/s)
+// instead of the old ~1000/s 1 ms poll.
+var tickCount = 0;
+var logPollCount = 0;
+var statsTickBase = 0;
+var statsLogBase = 0;
+var statsLastAt = 0;
 
 // ---- helpers --------------------------------------------------------------
 
@@ -151,6 +163,16 @@ async function handleStart(msg) {
 				M._free(sp);
 			}
 		}
+		// Restore RTC (real-time clock) memory passed by the main thread.
+		if (msg.rtcData && msg.rtcData.byteLength > 0) {
+			var rtcBytes = new Uint8Array(msg.rtcData);
+			var rp = M._malloc(rtcBytes.length);
+			if (rp) {
+				M.HEAPU8.set(rtcBytes, rp);
+				M.ccall("mimi_core_write_rtc", "number", ["number", "number"], [rp, rtcBytes.length]);
+				M._free(rp);
+			}
+		}
 		if (flashMetric) flashMetric.reset();
 		var info = safeInfo();
 		fps = info.fps > 1 ? info.fps : 60;
@@ -172,10 +194,9 @@ async function handleStart(msg) {
 		rewindIndex = -1;
 		rewindStartIndex = -1;
 		sramLast = readSram();
+		rtcLast = readRtc();
 		started = true;
-		if (logTimer === null) {
-			logTimer = setInterval(pollLogs, 500);
-		}
+		ensureLogTimer();
 		post({
 			type: "started",
 			sampleRate: sampleRate,
@@ -195,12 +216,15 @@ async function handleStart(msg) {
 				diskControl: false
 			},
 			frameSerial: 0,
-			rewindEnabled: rewind.enabled
+			rewindEnabled: rewind.enabled,
+			rewindBudgetBytes: rewind.budgetBytes,
+			rewindIntervalFrames: rewind.intervalFrames,
+			rtcSize: info.rtcSize || 0
 		});
 		if (stopWhileStarting) { shutdown(); return; }
 		deadline = performance.now();
 		drainPending();
-		scheduleTick();
+		scheduleTick(0);
 	} catch (err) {
 		post({ type: "start_error", message: String(err && err.message ? err.message : err) });
 		started = false;
@@ -234,8 +258,22 @@ function flushAudio() {
 	}
 }
 
+function ensureLogTimer() {
+	if (logTimer === null && started && !stopped && !paused) {
+		logTimer = setInterval(pollLogs, 500);
+	}
+}
+
+function stopLogTimer() {
+	if (logTimer !== null) {
+		clearInterval(logTimer);
+		logTimer = null;
+	}
+}
+
 function pollLogs() {
-	if (!M || !started) return;
+	if (!M || !started || paused) return;
+	logPollCount += 1;
 	try {
 		var raw = M.cwrap("mimi_core_take_log_json", "string", [])();
 		var obj = JSON.parse(raw);
@@ -270,6 +308,36 @@ function snapshotSram(force) {
 		sramLast = now;
 		var copy = now.slice();
 		post({ type: "sram", data: copy.buffer }, [copy.buffer]);
+	}
+}
+
+function readRtc() {
+	try {
+		var size = M._mimi_core_rtc_size() | 0;
+		if (size <= 0) return null;
+		var ptr = M._malloc(size);
+		if (!ptr) return null;
+		var n = M.ccall("mimi_core_read_rtc", "number", ["number", "number"], [ptr, size]) | 0;
+		var out = null;
+		if (n > 0) out = M.HEAPU8.slice(ptr, ptr + n);
+		M._free(ptr);
+		return out;
+	} catch (err) {
+		return null;
+	}
+}
+
+// Posts RTC bytes only when they changed since the last baseline. The RTC
+// region is small (tens of bytes) and only changes when an in-game clock
+// advances, so comparing it is cheap.
+function snapshotRtc(force) {
+	var now = readRtc();
+	if (!now) return;
+	if (force) { rtcLast = now; return; }
+	if (!bytesEqual(now, rtcLast)) {
+		rtcLast = now;
+		var copy = now.slice();
+		post({ type: "rtc", data: copy.buffer }, [copy.buffer]);
 	}
 }
 
@@ -386,6 +454,7 @@ function startRewindHold() {
 	rewindStartIndex = rewindIndex;
 	rewindNextAt = performance.now() + REWIND_START_DELAY_MS;
 	if (M) M._mimi_core_audio_clear();
+	scheduleTick(0);
 }
 
 function stepRewind() {
@@ -433,6 +502,7 @@ function stopRewindHold() {
 	if (M) M._mimi_core_audio_clear();
 	deadline = performance.now();
 	if (trimmed) postRewindEntries();
+	scheduleTick(0);
 }
 
 // ---- save states / SRAM commands -------------------------------------------
@@ -471,6 +541,8 @@ function handleUnserialize(msg) {
 		M._mimi_core_audio_clear();
 		if (ok === 1) {
 			snapshotSram(false);
+			snapshotRtc(false);
+			if (!paused) { deadline = performance.now(); scheduleTick(0); }
 		}
 		post({ type: "state_loaded", id: id, ok: ok === 1, error: ok === 1 ? "" : "unserialize_failed" });
 	} catch (err) {
@@ -513,8 +585,10 @@ function handleRewindLoad(msg) {
 		emuFrames = entry.frame;
 		deadline = performance.now();
 		snapshotSram(false);
+		snapshotRtc(false);
 		postRewindEntries();
 		post({ type: "state_loaded", id: id, ok: true, error: "" });
+		if (!paused) scheduleTick(0);
 	} catch (err) {
 		post({ type: "state_loaded", id: id, ok: false, error: String(err && err.message ? err.message : err) });
 	}
@@ -561,10 +635,16 @@ function handleMessage(msg) {
 					}
 					if (started) {
 						snapshotSram(false);
+						snapshotRtc(false);
 						if (rewind.enabled && captureRewind(emuFrames)) postRewindEntries();
 					}
+					// While paused no frame ticks or log polls are scheduled:
+					// the worker sleeps until a message wakes it (battery).
+					stopLogTimer();
 				} else if (!want) {
 					deadline = performance.now();
+					ensureLogTimer();
+					scheduleTick(0);
 				}
 			}
 			return;
@@ -577,6 +657,7 @@ function handleMessage(msg) {
 				if (M) M._mimi_core_audio_clear();
 			}
 			deadline = performance.now();
+			if (!paused) scheduleTick(0);
 			return;
 		case "rewind_start":
 			startRewindHold();
@@ -628,7 +709,7 @@ function handleMessage(msg) {
 			}
 			return;
 		case "flush_sram":
-			if (started) snapshotSram(false);
+			if (started) { snapshotSram(false); snapshotRtc(false); }
 			return;
 		case "write_sram":
 			{
@@ -649,6 +730,25 @@ function handleMessage(msg) {
 				post({ type: "sram_value", id: msg.id || 0, dataB64: bytesToB64(rb) });
 			}
 			return;
+		case "write_rtc":
+			{
+				// Test/diagnostic hook (?mimi_test=1): overwrite core RTC bytes.
+				var rtbytes = b64ToBytes(String(msg.dataB64 || ""));
+				var rtp = M._malloc(rtbytes.length);
+				M.HEAPU8.set(rtbytes, rtp);
+				var rtn = M.ccall("mimi_core_write_rtc", "number", ["number", "number"], [rtp, rtbytes.length]) | 0;
+				M._free(rtp);
+				snapshotRtc(false);
+				post({ type: "rtc_written", id: msg.id || 0, bytes: rtn });
+			}
+			return;
+		case "read_rtc":
+			{
+				var rr = readRtc();
+				var rrb = rr ? rr : new Uint8Array(0);
+				post({ type: "rtc_value", id: msg.id || 0, dataB64: bytesToB64(rrb) });
+			}
+			return;
 		case "flash_reset":
 			if (flashMetric) flashMetric.reset();
 			return;
@@ -665,17 +765,40 @@ function drainPending() {
 }
 
 // ---- pacing loop -----------------------------------------------------------
+// One timer at a time, wake-up timed to the next frame deadline (not a 1 ms
+// poll: that woke the worker ~1000 times/s and burned phone battery). While
+// paused nothing is scheduled at all; messages (unpause, rewind, state I/O)
+// are still handled by the worker event loop as they arrive.
 
-function scheduleTick() {
-	if (stopped || !started) return;
-	setTimeout(tick, 1);
+var tickScheduled = false;
+
+function scheduleTick(delayMs) {
+	if (stopped || !started || paused) return;
+	if (tickScheduled) return;
+	tickScheduled = true;
+	var delay = typeof delayMs === "number" ? delayMs : 0;
+	if (delay < 0) delay = 0;
+	setTimeout(function () {
+		tickScheduled = false;
+		tick();
+	}, delay);
+}
+
+function nextTickDelay(now) {
+	if (paused) return -1;
+	if (rewindHeld) return Math.max(0, rewindNextAt - now);
+	var wait = deadline - now;
+	if (wait < 0) wait = 0;
+	// Defensive upper bound so clock jumps never park the loop for long.
+	if (wait > 100) wait = 100;
+	return wait;
 }
 
 function tick() {
-	if (stopped || !started || !M) return;
+	if (stopped || !started || !M || paused) return;
 	try {
 		var now = performance.now();
-		if (rewindHeld && !paused) {
+		if (rewindHeld) {
 			// Continuous rewind: while the button is held, restore older
 			// keyframes at a fixed cadence. Video is refreshed from each
 			// restored state; audio stays cleared.
@@ -683,11 +806,6 @@ function tick() {
 				stepRewind();
 				rewindNextAt = now + REWIND_STEP_MS;
 			}
-			scheduleTick();
-			return;
-		}
-		if (paused) {
-			deadline = now;
 		} else {
 			if (deadline < now - 250) deadline = now; // fell behind: drop missed frames
 			var maxFrames = fastForward ? 4 : 2;
@@ -712,6 +830,7 @@ function tick() {
 				if (logTickCounter >= 30) {
 					logTickCounter = 0;
 					snapshotSram(false);
+					snapshotRtc(false);
 				}
 			}
 		}
@@ -720,20 +839,30 @@ function tick() {
 		shutdown();
 		return;
 	}
-	scheduleTick();
+	var afterTick = performance.now();
+	tickCount += 1;
+	if (afterTick - statsLastAt >= 1000) {
+		var deltaTicks = tickCount - statsTickBase;
+		var deltaPolls = logPollCount - statsLogBase;
+		statsTickBase = tickCount;
+		statsLogBase = logPollCount;
+		statsLastAt = afterTick;
+		if (deltaTicks > 0 || deltaPolls > 0) {
+			post({ type: "stats", ticks: deltaTicks, logPolls: deltaPolls });
+		}
+	}
+	scheduleTick(nextTickDelay(afterTick));
 }
 
 function shutdown() {
 	if (stopped) return;
 	stopped = true;
 	rewindHeld = false;
-	if (logTimer !== null) {
-		clearInterval(logTimer);
-		logTimer = null;
-	}
+	stopLogTimer();
 	try {
 		if (M && started) {
 			snapshotSram(false);
+			snapshotRtc(false);
 			M._mimi_core_deinit();
 		} else if (M) {
 			try { M._mimi_core_deinit(); } catch (err) { /* ignore */ }

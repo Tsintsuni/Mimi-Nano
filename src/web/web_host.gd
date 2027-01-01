@@ -111,6 +111,13 @@ var _rewind_held: bool = false
 
 var _input_buttons: Dictionary = {} # port*16+button -> bool
 
+## Runtime files written during play (SRAM, RTC) are flushed to IDBFS at most
+## once every few seconds instead of on every change, to keep phone storage
+## writes and battery use low. Session exit flushes immediately.
+const FS_SYNC_MIN_INTERVAL_MS := 5000
+var _last_fs_sync_ms: int = 0
+var _fs_sync_pending: bool = false
+
 
 func _init() -> void:
 	_bridge = WebBridge.new()
@@ -183,6 +190,30 @@ func _sram_path(game_id: String) -> String:
 	return "%s/%s.srm" % [SRAM_DIR, game_id]
 
 
+func _rtc_path(game_id: String) -> String:
+	return "%s/%s.rtc" % [SRAM_DIR, game_id]
+
+
+func _flush_fs_sync(force: bool = false) -> void:
+	if not _fs_sync_pending:
+		return
+	var now := Time.get_ticks_msec()
+	if not force and _last_fs_sync_ms > 0 and now - _last_fs_sync_ms < FS_SYNC_MIN_INTERVAL_MS:
+		return
+	JsEnv.force_fs_sync()
+	_last_fs_sync_ms = now
+	_fs_sync_pending = false
+
+
+func _write_saved_bytes(path: String, bytes: PackedByteArray) -> bool:
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	if not Storage.write_bytes_atomic(path, bytes, false):
+		return false
+	_fs_sync_pending = true
+	_flush_fs_sync(false)
+	return true
+
+
 func start_session(core_path: String, rom_path: String, content_key: String = "") -> int:
 	if not _bridge.is_available():
 		_startup_state = 2
@@ -217,6 +248,12 @@ func start_session(core_path: String, rom_path: String, content_key: String = ""
 		var sram_bytes := FileAccess.get_file_as_bytes(sram_path)
 		if not sram_bytes.is_empty():
 			sram_b64 = Marshalls.raw_to_base64(sram_bytes)
+	var rtc_b64 := ""
+	var rtc_path := _rtc_path(game_id)
+	if FileAccess.file_exists(rtc_path):
+		var rtc_bytes := FileAccess.get_file_as_bytes(rtc_path)
+		if not rtc_bytes.is_empty():
+			rtc_b64 = Marshalls.raw_to_base64(rtc_bytes)
 	var args := {
 		"core": module_id,
 		"romId": game_id,
@@ -225,6 +262,7 @@ func start_session(core_path: String, rom_path: String, content_key: String = ""
 		"locale": _locale,
 		"options": _options.duplicate(true),
 		"sramB64": sram_b64,
+		"rtcB64": rtc_b64,
 		"rewind": {
 			"enabled": _rewind_enabled,
 			"budgetBytes": _rewind_budget,
@@ -279,11 +317,15 @@ func _reset_session_fields() -> void:
 	_audio_under_runs = 0
 	_rewind_held = false
 	_input_buttons.clear()
+	_fs_sync_pending = false
 
 
 func stop_session() -> void:
 	if _bridge.is_available():
 		_poll_sram()
+		_poll_rtc()
+	_flush_fs_sync(true)
+	if _bridge.is_available():
 		_bridge.stop_session()
 	_session_live = false
 	_running = false
@@ -772,6 +814,8 @@ func _poll_async() -> void:
 	_refresh_session_state()
 	_poll_state_results()
 	_poll_sram()
+	_poll_rtc()
+	_flush_fs_sync(false)
 
 
 func _poll_events() -> void:
@@ -930,10 +974,22 @@ func _poll_sram() -> void:
 	var bytes := WebBridge.buffer_to_bytes(raw)
 	if bytes.is_empty():
 		return
-	var path := _sram_path(_game_id)
-	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
-	if Storage.write_bytes_atomic(path, bytes, false):
-		JsEnv.force_fs_sync()
+	_write_saved_bytes(_sram_path(_game_id), bytes)
+
+
+func _poll_rtc() -> void:
+	if not _bridge.is_available() or not _session_live:
+		return
+	if _game_id.is_empty():
+		return
+	var info: Dictionary = _parse_dict(_bridge.rtc_pending_info_json())
+	if not bool(info.get("available", false)):
+		return
+	var raw: Variant = _bridge.take_rtc_buffer()
+	var bytes := WebBridge.buffer_to_bytes(raw)
+	if bytes.is_empty():
+		return
+	_write_saved_bytes(_rtc_path(_game_id), bytes)
 
 
 static func _parse_dict(text: String) -> Dictionary:

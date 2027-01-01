@@ -58,12 +58,18 @@ func start_session(core_path: String, rom_path: String, display_node: TextureRec
 	host.set_target_refresh_rate(refresh_rate if refresh_rate > 1.0 else 60.0)
 	host.set_ui_language(Locale.current_locale)
 	Library.apply_recommended_options(host, core_path)
-	CoreOptions.apply_overrides(host, core_path)
+	var game_id := CoreOptions.game_id_from_rom_path(rom_path)
+	CoreOptions.apply_overrides(host, core_path, game_id)
 	for option_key: Variant in extra_options:
 		host.set_core_option(str(option_key), str(extra_options[option_key]))
-	var rewind_bytes := Library.get_recommended_rewind_bytes(core_path)
-	if rewind_bytes > 0:
-		host.set_rewind_budget_bytes(rewind_bytes)
+	# Rewind settings from Config (on/off, keyframe interval, memory budget).
+	host.set_rewind_enabled(Config.get_rewind_enabled())
+	host.set_rewind_interval_frames(Config.get_rewind_interval_frames())
+	var rewind_bytes := Config.get_rewind_budget_bytes()
+	var recommended_rewind := Library.get_recommended_rewind_bytes(core_path)
+	if recommended_rewind > rewind_bytes:
+		rewind_bytes = recommended_rewind
+	host.set_rewind_budget_bytes(rewind_bytes)
 	var content_key := ""
 	if rom_path.begins_with("rom://"):
 		content_key = rom_path.substr("rom://".length())

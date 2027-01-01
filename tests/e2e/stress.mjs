@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
 	projectRoot, startServer, launchBrowser, newContext, attachLogs, waitForApp,
-	snapshot, waitForSnapshot, sleep, Checks
+	snapshot, waitForSnapshot, sleep, Checks, acceptQuickResumeIfShown
 } from "./lib.mjs";
 
 const PORT = Number(process.env.MIMI_E2E_PORT || 8081);
@@ -36,6 +36,7 @@ async function launchFromHome(page, first) {
 		await sleep(180);
 	}
 	await page.keyboard.press("Enter");
+	await acceptQuickResumeIfShown(page);
 }
 
 async function main() {
@@ -189,6 +190,7 @@ async function main() {
 		await page.keyboard.press("Enter"); // focus the Game Boy game rail
 		await sleep(180);
 		await page.keyboard.press("Enter"); // launch
+		await acceptQuickResumeIfShown(page);
 		await waitForSnapshot(page, (st) => st.screen === "player" && st.startup_state === 1, 30000, "launch after early cancel");
 		checks.ok(true, "a normal launch still works after cancelling an early startup");
 

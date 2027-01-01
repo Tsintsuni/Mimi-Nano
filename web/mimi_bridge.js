@@ -637,6 +637,11 @@
 			seenIds[romId] = true;
 			var saveSize = backupNumber(g.save_size, -1);
 			if (saveSize < 0 || saveSize > MAX_BACKUP_FILE_BYTES) throw { code: "invalid_manifest", detail: "save_size" };
+			var rtcSize = 0;
+			if (Object.prototype.hasOwnProperty.call(g, "rtc_size")) {
+				rtcSize = backupNumber(g.rtc_size, -1);
+				if (rtcSize < 0 || rtcSize > MAX_BACKUP_FILE_BYTES) throw { code: "invalid_manifest", detail: "rtc_size" };
+			}
 			if (!Array.isArray(g.slots) || g.slots.length > 4) throw { code: "invalid_manifest", detail: "slots" };
 			var seenSlots = {};
 			var slots = [];
@@ -663,7 +668,7 @@
 					has_thumb: s.has_thumb, thumb_size: thumbSize
 				});
 			}
-			if (saveSize === 0 && slots.length === 0) throw { code: "invalid_manifest", detail: "empty game" };
+			if (saveSize === 0 && rtcSize === 0 && slots.length === 0) throw { code: "invalid_manifest", detail: "empty game" };
 			slots.sort(function (a, b) { return a.slot - b.slot; });
 			games.push({
 				rom_id: romId,
@@ -671,6 +676,7 @@
 				system: backupText(g.system, 64, ""),
 				core: backupText(g.core, 128, ""),
 				save_size: saveSize,
+				rtc_size: rtcSize,
 				slots: slots
 			});
 		}
@@ -689,6 +695,7 @@
 		for (var i = 0; i < manifest.games.length; i++) {
 			var g = manifest.games[i];
 			if (g.save_size > 0) expected.set("saves/" + g.rom_id + ".srm", { size: g.save_size });
+			if (g.rtc_size > 0) expected.set("saves/" + g.rom_id + ".rtc", { size: g.rtc_size });
 			for (var j = 0; j < g.slots.length; j++) {
 				var s = g.slots[j];
 				expected.set("states/" + g.rom_id + "/slot" + s.slot + ".state", { size: s.state_size });
@@ -1021,6 +1028,376 @@
 		return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 	}
 
+	// ---- library export / import (ROMs + manifest as a ZIP) ----------------
+	// ROM bytes never cross into GDScript: the bridge reads IndexedDB, builds
+	// the ZIP and downloads it; import parses and SHA-256-verifies every ROM
+	// in JS, then commits verified records straight back into IndexedDB.
+
+	var LIBRARY_FORMAT = "mimi-nano-library";
+	var LIBRARY_VERSION = 1;
+	var LIBRARY_MANIFEST_NAME = "mimi-library.json";
+	var MAX_LIBRARY_GAMES = 1024;
+	var MAX_LIBRARY_ROM_BYTES = 64 * 1024 * 1024;
+	var MAX_LIBRARY_TOTAL_BYTES = 512 * 1024 * 1024;
+	var MAX_LIBRARY_ARCHIVE_BYTES = 520 * 1024 * 1024;
+	var HEX64_RE = /^[0-9a-f]{64}$/;
+
+	var libraryExportLast = { ready: true, ok: false, error: "not_exported" };
+
+	function libraryExportStatus() {
+		return JSON.stringify(libraryExportLast);
+	}
+
+	function readAllRomRecords() {
+		return openDb().then(function (db) {
+			return new Promise(function (resolve, reject) {
+				var out = [];
+				var tx = db.transaction("roms", "readonly");
+				var req = tx.objectStore("roms").openCursor();
+				req.onsuccess = function () {
+					var cursor = req.result;
+					if (!cursor) { resolve(out); return; }
+					out.push(cursor.value);
+					cursor.continue();
+				};
+				req.onerror = function () { reject(req.error || new Error("idb_cursor_failed")); };
+			});
+		});
+	}
+
+	function libraryExportFinish(filename) {
+		var safeName = String(filename || "MimiNano-Library.zip").replace(/[\\/:*?"<>|]/g, "_");
+		if (!/\.zip$/i.test(safeName)) safeName += ".zip";
+		libraryExportLast = { ready: false, ok: false, error: "" };
+		readAllRomRecords().then(function (records) {
+			var valid = [];
+			var total = 0;
+			for (var i = 0; i < records.length; i++) {
+				var rec = records[i];
+				if (!rec || !rec.data || !SYSTEM_TABLE[rec.ext]) continue;
+				if (!HEX64_RE.test(String(rec.id || ""))) continue;
+				var buf = rec.data instanceof ArrayBuffer
+					? rec.data
+					: rec.data.buffer.slice(rec.data.byteOffset, rec.data.byteOffset + rec.data.byteLength);
+				if (buf.byteLength <= 0 || buf.byteLength > MAX_LIBRARY_ROM_BYTES) throw { code: "too_large" };
+				total += buf.byteLength;
+				if (total > MAX_LIBRARY_TOTAL_BYTES) throw { code: "too_large" };
+				if (valid.length + 1 > MAX_LIBRARY_GAMES) throw { code: "too_large" };
+				valid.push({ rec: rec, data: new Uint8Array(buf) });
+			}
+			if (!valid.length) throw { code: "empty_library" };
+			var created = nowSeconds();
+			var games = [];
+			var entries = [];
+			for (var j = 0; j < valid.length; j++) {
+				var r = valid[j].rec;
+				var info = SYSTEM_TABLE[r.ext];
+				var meta = {
+					id: r.id,
+					name: String(r.name || (r.title ? r.title + "." + r.ext : "game." + r.ext)),
+					title: String(r.title || cleanTitle(r.name || "Game")),
+					ext: r.ext,
+					system: info.system,
+					size: valid[j].data.length,
+					addedAt: Number(r.addedAt) || created
+				};
+				games.push(meta);
+				entries.push({ name: "roms/" + meta.id + "." + meta.ext, data: valid[j].data });
+			}
+			var manifest = {
+				format: LIBRARY_FORMAT,
+				version: LIBRARY_VERSION,
+				app: "Mimi Nano",
+				created: created,
+				games: games
+			};
+			var manifestBytes = new TextEncoder().encode(JSON.stringify(manifest));
+			var zip = buildStoredZip([{ name: LIBRARY_MANIFEST_NAME, data: manifestBytes }].concat(entries));
+			var blob = new Blob([zip], { type: "application/zip" });
+			triggerBackupDownload(blob, safeName);
+			libraryExportLast = {
+				ready: true, ok: true, mode: "download", filename: safeName,
+				games: games.length, romBytes: total, bytes: zip.length
+			};
+		}).catch(function (err) {
+			libraryExportLast = { ready: true, ok: false, error: String((err && err.code) || "export_failed") };
+		});
+		return JSON.stringify({ ok: true });
+	}
+
+	function validateLibraryManifest(raw) {
+		if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw { code: "invalid_manifest", detail: "not an object" };
+		if (raw.format !== LIBRARY_FORMAT || backupNumber(raw.version, -1) !== LIBRARY_VERSION) {
+			throw { code: "invalid_manifest", detail: "format/version" };
+		}
+		if (!Array.isArray(raw.games) || raw.games.length === 0 || raw.games.length > MAX_LIBRARY_GAMES) {
+			throw { code: "invalid_manifest", detail: "games" };
+		}
+		var seen = {};
+		var games = [];
+		var total = 0;
+		for (var i = 0; i < raw.games.length; i++) {
+			var g = raw.games[i];
+			if (!g || typeof g !== "object" || Array.isArray(g)) throw { code: "invalid_manifest", detail: "game" };
+			var id = typeof g.id === "string" ? g.id.toLowerCase() : "";
+			if (!HEX64_RE.test(id) || seen[id]) throw { code: "invalid_manifest", detail: "id" };
+			seen[id] = true;
+			var ext = typeof g.ext === "string" ? g.ext.toLowerCase() : "";
+			var info = SYSTEM_TABLE[ext];
+			if (!info) throw { code: "unsupported_format", detail: "ext" };
+			var size = backupNumber(g.size, -1);
+			if (size <= 0 || size > MAX_LIBRARY_ROM_BYTES) throw { code: "invalid_manifest", detail: "size" };
+			total += size;
+			if (total > MAX_LIBRARY_TOTAL_BYTES) throw { code: "too_large", detail: "total" };
+			var name = backupText(g.name, 255, "");
+			if (!name) throw { code: "invalid_manifest", detail: "name" };
+			games.push({
+				id: id,
+				name: name,
+				title: backupText(g.title, 200, cleanTitle(name)),
+				ext: ext,
+				system: info.system,
+				size: size,
+				addedAt: Math.max(0, backupNumber(g.addedAt, 0))
+			});
+		}
+		return {
+			format: LIBRARY_FORMAT,
+			version: LIBRARY_VERSION,
+			app: backupText(raw.app, 64, "Mimi Nano"),
+			created: Math.max(0, backupNumber(raw.created, 0)),
+			games: games,
+			totalBytes: total
+		};
+	}
+
+	function parseLibraryZip(buffer, archiveName) {
+		return Promise.resolve().then(function () {
+			if (buffer.byteLength > MAX_LIBRARY_ARCHIVE_BYTES) throw { code: "too_large", detail: "archive too large" };
+			var entries;
+			try {
+				entries = readZipEntries(buffer);
+			} catch (err) {
+				throw { code: (err && err.code) || "corrupt_zip", detail: (err && err.detail) || String(err) };
+			}
+			if (!entries.length || entries.length > MAX_LIBRARY_GAMES + 1) throw { code: "invalid_backup", detail: "entry count" };
+			var byName = new Map();
+			for (var i = 0; i < entries.length; i++) {
+				var entry = entries[i];
+				if (entry.name.endsWith("/")) continue;
+				if (!validBackupEntryName(entry.name)) throw { code: "invalid_backup", detail: "unsafe path" };
+				if ((entry.flags & 1) !== 0) throw { code: "encrypted_zip", detail: entry.name };
+				if (entry.method !== 0 && entry.method !== 8) throw { code: "unsupported_zip_method", detail: "method " + entry.method };
+				if (entry.uncompSize > MAX_LIBRARY_ROM_BYTES && entry.name !== LIBRARY_MANIFEST_NAME) throw { code: "too_large", detail: entry.name };
+				if (byName.has(entry.name)) throw { code: "invalid_backup", detail: "duplicate entry" };
+				byName.set(entry.name, entry);
+			}
+			var manifestEntry = byName.get(LIBRARY_MANIFEST_NAME);
+			if (!manifestEntry) throw { code: "missing_manifest" };
+			if (byName.size !== 1 && manifestEntry.uncompSize > MAX_BACKUP_MANIFEST_BYTES) throw { code: "invalid_manifest", detail: "too large" };
+			return extractBackupEntry(buffer, manifestEntry, MAX_BACKUP_MANIFEST_BYTES).then(function (manifestBytes) {
+				var raw;
+				try {
+					raw = JSON.parse(new TextDecoder("utf-8").decode(manifestBytes));
+				} catch (err) {
+					throw { code: "invalid_manifest", detail: "json" };
+				}
+				var manifest = validateLibraryManifest(raw);
+				if (byName.size !== manifest.games.length + 1) throw { code: "invalid_backup", detail: "entry count mismatch" };
+				var records = [];
+				var chain = Promise.resolve();
+				manifest.games.forEach(function (game) {
+					chain = chain.then(function () {
+						var path = "roms/" + game.id + "." + game.ext;
+						var en = byName.get(path);
+						if (!en) throw { code: "missing_file", detail: path };
+						if (en.uncompSize !== game.size) throw { code: "invalid_backup", detail: "size mismatch " + path };
+						return extractBackupEntry(buffer, en, game.size).then(function (bytes) {
+							return crypto.subtle.digest("SHA-256", bytes).then(function (digestBuf) {
+								var actual = hexOf(digestBuf);
+								if (actual !== game.id) throw { code: "hash_mismatch", detail: path };
+								records.push({ meta: game, data: bytes });
+							});
+						});
+					});
+				});
+				return chain.then(function () {
+					return {
+						manifest: { format: LIBRARY_FORMAT, version: LIBRARY_VERSION, app: manifest.app, created: manifest.created, games: manifest.games },
+						totalBytes: manifest.totalBytes,
+						records: records,
+						archiveName: archiveName || ""
+					};
+				});
+			});
+		});
+	}
+
+	function newLibraryImport() {
+		return {
+			token: 0, busy: false, ready: false, ok: false, error: "", archiveName: "",
+			manifest: null, records: null, committing: false, commitDone: false,
+			commitOk: false, commitError: "", added: 0, skippedDuplicates: 0
+		};
+	}
+
+	var libraryImport = newLibraryImport();
+	var libraryFileInput = null;
+
+	function libraryImportDiscard() {
+		var token = libraryImport.token + 1;
+		libraryImport = newLibraryImport();
+		libraryImport.token = token;
+		return JSON.stringify({ ok: true });
+	}
+
+	function libraryImportFail(token, err) {
+		if (libraryImport.token !== token) return;
+		libraryImport.busy = false;
+		libraryImport.ready = true;
+		libraryImport.ok = false;
+		libraryImport.error = String((err && err.code) || (err && err.message) || "read_failed");
+		libraryImport.manifest = null;
+		libraryImport.records = null;
+	}
+
+	function ensureLibraryFileInput() {
+		if (libraryFileInput) return libraryFileInput;
+		libraryFileInput = document.createElement("input");
+		libraryFileInput.type = "file";
+		libraryFileInput.multiple = false;
+		libraryFileInput.accept = "*/*";
+		libraryFileInput.style.display = "none";
+		libraryFileInput.setAttribute("aria-hidden", "true");
+		document.body.appendChild(libraryFileInput);
+		libraryFileInput.addEventListener("cancel", function () {
+			if (libraryImport.busy && !libraryImport.ready) libraryImportFail(libraryImport.token, { code: "cancelled" });
+		});
+		libraryFileInput.addEventListener("change", function () {
+			var file = libraryFileInput.files && libraryFileInput.files.length > 0 ? libraryFileInput.files[0] : null;
+			libraryFileInput.value = "";
+			if (!file) {
+				libraryImportFail(libraryImport.token, { code: "cancelled" });
+				return;
+			}
+			var token = libraryImport.token;
+			libraryImport.busy = true;
+			libraryImport.ready = false;
+			libraryImport.ok = false;
+			libraryImport.error = "";
+			libraryImport.archiveName = String(file.name || "");
+			libraryImport.manifest = null;
+			libraryImport.records = null;
+			file.arrayBuffer().then(function (buffer) {
+				return parseLibraryZip(buffer, String(file.name || ""));
+			}).then(function (parsed) {
+				if (libraryImport.token !== token) return;
+				libraryImport.records = parsed.records;
+				libraryImport.manifest = parsed.manifest;
+				libraryImport.archiveName = parsed.archiveName || String(file.name || "");
+				libraryImport.busy = false;
+				libraryImport.ready = true;
+				libraryImport.ok = true;
+				libraryImport.error = "";
+			}).catch(function (err) {
+				libraryImportFail(token, err);
+			});
+		});
+		return libraryFileInput;
+	}
+
+	function pickLibraryFile() {
+		try {
+			var oldToken = libraryImport.token;
+			libraryImport = newLibraryImport();
+			libraryImport.token = oldToken + 1;
+			libraryImport.busy = true;
+			var input = ensureLibraryFileInput();
+			input.click();
+			return JSON.stringify({ ok: true });
+		} catch (err) {
+			return JSON.stringify({ ok: false, error: String(err) });
+		}
+	}
+
+	function libraryImportStatus() {
+		return JSON.stringify({
+			busy: !!libraryImport.busy,
+			ready: !!libraryImport.ready,
+			ok: !!libraryImport.ok,
+			error: String(libraryImport.error || ""),
+			archiveName: String(libraryImport.archiveName || ""),
+			manifest: libraryImport.ok ? libraryImport.manifest : null,
+			commit: {
+				started: !!libraryImport.committing,
+				done: !!libraryImport.commitDone,
+				ok: !!libraryImport.commitOk,
+				error: String(libraryImport.commitError || ""),
+				added: Number(libraryImport.added) || 0,
+				skippedDuplicates: Number(libraryImport.skippedDuplicates) || 0
+			}
+		});
+	}
+
+	function libraryImportCommit() {
+		if (!libraryImport.ready || !libraryImport.ok || !libraryImport.records || libraryImport.committing) {
+			return JSON.stringify({ ok: false, error: "not_ready" });
+		}
+		var token = libraryImport.token;
+		libraryImport.committing = true;
+		libraryImport.commitDone = false;
+		libraryImport.commitOk = false;
+		libraryImport.commitError = "";
+		var records = libraryImport.records;
+		var added = 0;
+		var duplicates = 0;
+		var chain = Promise.resolve();
+		records.forEach(function (rec) {
+			chain = chain.then(function () {
+				return idbGet("roms", rec.meta.id).then(function (existing) {
+					if (existing) { duplicates += 1; return; }
+					var meta = rec.meta;
+					var info = SYSTEM_TABLE[meta.ext];
+					if (!info) throw { code: "unsupported_format" };
+					var bytes = rec.data;
+					var buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+					var record = {
+						id: meta.id,
+						name: meta.name,
+						title: meta.title || cleanTitle(meta.name),
+						ext: meta.ext,
+						system: info.system,
+						size: buffer.byteLength,
+						addedAt: meta.addedAt || nowSeconds(),
+						data: buffer
+					};
+					return idbPut("roms", record).then(function () { added += 1; });
+				});
+			});
+		});
+		chain.then(function () {
+			if (navigator.storage && navigator.storage.persist) {
+				try { navigator.storage.persist().catch(function () {}); } catch (err) { /* ignore */ }
+			}
+			return refreshRomsCache();
+		}).then(function () {
+			if (libraryImport.token !== token) return;
+			libraryImport.added = added;
+			libraryImport.skippedDuplicates = duplicates;
+			libraryImport.records = null;
+			libraryImport.commitDone = true;
+			libraryImport.commitOk = true;
+		}).catch(function (err) {
+			if (libraryImport.token !== token) return;
+			libraryImport.added = added;
+			libraryImport.skippedDuplicates = duplicates;
+			libraryImport.commitDone = true;
+			libraryImport.commitOk = false;
+			libraryImport.commitError = String((err && err.code) || "write_failed");
+		});
+		return JSON.stringify({ ok: true, started: true });
+	}
+
 	// ---- IndexedDB probe (Phase 1) ----------------------------------------
 
 	var probeResult = null;
@@ -1147,9 +1524,35 @@
 	var backToken = 1;
 	var backRequested = false;
 	var sentinelActive = false;
+	// Disabling the guard steps back over our sentinel entry with history.back().
+	// That is deferred one tick so a guard re-enabled in the same frame (e.g.
+	// closing the Home action sheet launches the game immediately) simply keeps
+	// the sentinel instead of racing a pending back traversal with pushState.
+	// The popstate produced by our own step-back is counted and ignored.
+	var pendingSilentBacks = 0;
+	var silentBackTimer = null;
+	var silentBackArmed = false;
+	var silentBackResetTimer = null;
+
+	function cancelSilentBack() {
+		if (silentBackTimer !== null) {
+			clearTimeout(silentBackTimer);
+			silentBackTimer = null;
+		}
+		silentBackArmed = false;
+	}
 
 	window.addEventListener("popstate", function () {
-		if (!backGuard) return;
+		if (pendingSilentBacks > 0) {
+			pendingSilentBacks -= 1;
+			return;
+		}
+		if (!backGuard) {
+			// A sentinel was consumed while the guard was off; do not step back again.
+			sentinelActive = false;
+			cancelSilentBack();
+			return;
+		}
 		backRequested = true;
 		// Re-push a sentinel so the next back is also caught.
 		try {
@@ -1164,6 +1567,12 @@
 		if (on) {
 			backGuard = true;
 			backRequested = false;
+			if (silentBackArmed) {
+				// Guard re-armed before the deferred step-back ran: keep the
+				// sentinel entry that is still on top of the history stack.
+				cancelSilentBack();
+				sentinelActive = true;
+			}
 			if (!sentinelActive) {
 				try {
 					history.pushState({ mimiGuard: ++backToken }, "");
@@ -1175,8 +1584,28 @@
 			backRequested = false;
 			if (sentinelActive) {
 				sentinelActive = false;
-				// Step back over our sentinel without triggering a request.
-				try { history.back(); } catch (err) { /* ignore */ }
+				cancelSilentBack();
+				silentBackArmed = true;
+				silentBackTimer = setTimeout(function () {
+					silentBackTimer = null;
+					if (!silentBackArmed) return;
+					silentBackArmed = false;
+					if (backGuard) {
+						sentinelActive = true;
+						return;
+					}
+					pendingSilentBacks += 1;
+					try {
+						history.back();
+					} catch (err) {
+						pendingSilentBacks = Math.max(0, pendingSilentBacks - 1);
+					}
+					if (silentBackResetTimer !== null) clearTimeout(silentBackResetTimer);
+					silentBackResetTimer = setTimeout(function () {
+						silentBackResetTimer = null;
+						if (!backGuard) pendingSilentBacks = 0;
+					}, 600);
+				}, 30);
 			}
 		}
 		return true;
@@ -1348,11 +1777,38 @@
 	// the matching game frames are held for (pipeline - display allowance)
 	// before they are handed to Godot. On desktops with low output latency the
 	// same formula delays video by only a few milliseconds.
+	//
+	// audioLatencyMode (Config.audio_latency_mode / Settings "Audio latency"):
+	//   "sync"        - full video delay, sound and picture stay aligned.
+	//   "balanced"    - half the video delay: some A/V offset, snappier input.
+	//   "low_latency" - no video delay and minimum scheduling lead: input feels
+	//                   immediate, audio may trail the picture by the device's
+	//                   unavoidable output latency.
 	var VIDEO_DISPLAY_ALLOWANCE_MS = 20;
 	var VIDEO_MAX_SYNC_DELAY_MS = 320;
+	var AUDIO_LATENCY_MODES = { sync: 1, balanced: 0.5, low_latency: 0 };
+	var audioLatencyMode = "sync";
+
+	function setAudioLatencyMode(mode) {
+		var next = String(mode || "sync");
+		if (!Object.prototype.hasOwnProperty.call(AUDIO_LATENCY_MODES, next)) next = "sync";
+		var changed = next !== audioLatencyMode;
+		audioLatencyMode = next;
+		if (changed && session) {
+			session.audioSyncDelayMs = 0;
+			flushFrameQueue(session);
+		}
+		return audioLatencyMode;
+	}
+
+	function latencyDelayFactor() {
+		var factor = AUDIO_LATENCY_MODES[audioLatencyMode];
+		return typeof factor === "number" ? factor : 1;
+	}
 
 	function framesDueForSync(s) {
 		if (!s || s.fastForward || s.rewindHeld || s.paused) return 0;
+		if (audioLatencyMode === "low_latency") return 0;
 		return Math.max(0, Math.min(VIDEO_MAX_SYNC_DELAY_MS, s.audioSyncDelayMs || 0));
 	}
 
@@ -1449,6 +1905,9 @@
 		if (audioOut.boostSec > 0) {
 			audioOut.boostSec = Math.max(0, audioOut.boostSec - AUDIO_BOOST_DECAY_SEC);
 		}
+		// In low_latency mode keep only the minimum lead (plus the learned
+		// underrun cushion) so sound is scheduled as early as possible.
+		if (audioLatencyMode === "low_latency") baseLead = AUDIO_MIN_LEAD_SEC;
 		audioOut.leadSec = Math.min(AUDIO_MAX_LEAD_SEC, baseLead + audioOut.boostSec);
 		return audioOut.leadSec;
 	}
@@ -1587,8 +2046,10 @@
 		s.audioChunks = audioOut.chunks;
 		s.audioTrimmedFrames = audioOut.trimmedFrames;
 		// Delay video presentation to match the deepest unavoidable stage of
-		// the audio path (device output latency + low scheduling lead).
-		s.audioSyncDelayMs = Math.max(0, Math.min(VIDEO_MAX_SYNC_DELAY_MS, s.audioPipelineMs - VIDEO_DISPLAY_ALLOWANCE_MS));
+		// the audio path (device output latency + low scheduling lead),
+		// scaled by the user's latency preference (0 in low_latency mode).
+		var baseDelay = Math.max(0, Math.min(VIDEO_MAX_SYNC_DELAY_MS, s.audioPipelineMs - VIDEO_DISPLAY_ALLOWANCE_MS));
+		s.audioSyncDelayMs = Math.round(baseDelay * latencyDelayFactor());
 	}
 
 	// Backgrounded tabs suspend requestAnimationFrame, so GDScript's poll loop
@@ -1637,6 +2098,8 @@
 			workerFrames: 0,
 			emuFrames: 0,
 			framesTaken: 0,
+			workerTickCount: 0,
+			workerLogPollCount: 0,
 			audioPushedFrames: 0,
 			audioDroppedFrames: 0,
 			audioQueuedFrames: 0,
@@ -1648,6 +2111,7 @@
 			audioChunks: 0,
 			audioTrimmedFrames: 0,
 			audioSyncDelayMs: 0,
+			audioLatencyMode: audioLatencyMode,
 			frameQueue: [],
 			nextFrameDueAt: 0,
 			rewindHeld: false,
@@ -1663,6 +2127,9 @@
 			lastError: "",
 			rewindEntries: [],
 			rewindTotalBytes: 0,
+			rewindEnabled: false,
+			rewindBudgetBytes: 0,
+			rewindIntervalFrames: 0,
 			optionDefinitions: [],
 			optionsChangedCount: 0,
 			frameSlot: null,
@@ -1672,6 +2139,9 @@
 			sramReadResults: new Map(),
 			sramWrittenResults: new Map(),
 			sramPending: null,
+			rtcPending: null,
+			rtcReadResults: new Map(),
+			rtcWrittenResults: new Map(),
 			messages: [],
 			logs: [],
 			errors: []
@@ -1725,6 +2195,7 @@
 				romBuffer = romBuffer.buffer.slice(romBuffer.byteOffset, romBuffer.byteOffset + romBuffer.byteLength);
 			}
 			var sramBuffer = decodeB64Buffer(args.sramB64);
+			var rtcBuffer = decodeB64Buffer(args.rtcB64);
 			var workerUrl;
 			try {
 				workerUrl = new URL("mimi_worker.js", window.location.href).toString();
@@ -1762,10 +2233,12 @@
 				romData: romBuffer,
 				options: args.options || {},
 				sramData: sramBuffer,
+				rtcData: rtcBuffer,
 				rewind: args.rewind || { enabled: true, budgetBytes: 32 * 1024 * 1024, intervalFrames: 30 }
 			};
 			var transfer = [romBuffer];
 			if (sramBuffer) transfer.push(sramBuffer);
+			if (rtcBuffer) transfer.push(rtcBuffer);
 			try {
 				worker.postMessage(startMsg, transfer);
 			} catch (err) {
@@ -1834,6 +2307,9 @@
 				s.coreInfo = { name: String(msg.systemName || ""), version: String(msg.systemVersion || "") };
 				s.capabilities = msg.capabilities || { saveStates: false, rewind: false, cheats: false, diskControl: false };
 				s.optionDefinitions = Array.isArray(msg.options) ? msg.options : [];
+				s.rewindEnabled = !!msg.rewindEnabled;
+				s.rewindBudgetBytes = Number(msg.rewindBudgetBytes) || 0;
+				s.rewindIntervalFrames = Number(msg.rewindIntervalFrames) || 0;
 				s.rewindEntries = [];
 				s.rewindTotalBytes = 0;
 				s.audioCapFrames = Math.max(8000, Math.round((s.sampleRate || 48000) * 1.5));
@@ -1961,11 +2437,24 @@
 			case "sram":
 				s.sramPending = { buffer: msg.data, bytes: msg.data ? msg.data.byteLength : 0 };
 				break;
+			case "rtc":
+				s.rtcPending = { buffer: msg.data, bytes: msg.data ? msg.data.byteLength : 0 };
+				break;
+			case "stats":
+				s.workerTickCount += Number(msg.ticks) || 0;
+				s.workerLogPollCount += Number(msg.logPolls) || 0;
+				break;
 			case "sram_value":
 				s.sramReadResults.set(Number(msg.id) | 0, String(msg.dataB64 || ""));
 				break;
 			case "sram_written":
 				s.sramWrittenResults.set(Number(msg.id) | 0, Number(msg.bytes) | 0);
+				break;
+			case "rtc_value":
+				s.rtcReadResults.set(Number(msg.id) | 0, String(msg.dataB64 || ""));
+				break;
+			case "rtc_written":
+				s.rtcWrittenResults.set(Number(msg.id) | 0, Number(msg.bytes) | 0);
 				break;
 			case "message":
 				pushCapped(s.messages, String(msg.text || ""), 32);
@@ -2065,7 +2554,7 @@
 				paused: false, fastForward: false, workerFrames: 0, emuFrames: 0, framesTaken: 0,
 				audioPushedFrames: 0, audioDroppedFrames: 0, audioQueuedFrames: 0,
 				audioPlayedFrames: 0, audioAheadMs: 0, audioOutputLatencyMs: 0,
-				audioPipelineMs: 0, audioUnderruns: 0, audioChunks: 0, rewindHeld: false,
+				audioPipelineMs: 0, audioLatencyMode: audioLatencyMode, audioUnderruns: 0, audioChunks: 0, rewindHeld: false,
 				audioMode: "", sampleRate: 0,
 				fps: 0, geometry: { base_width: 0, base_height: 0, max_width: 0, max_height: 0, aspect_ratio: 0 },
 				capabilities: { saveStates: false, rewind: false, cheats: false, diskControl: false },
@@ -2091,6 +2580,7 @@
 			audioAheadMs: s.audioAheadMs,
 			audioOutputLatencyMs: s.audioOutputLatencyMs,
 			audioPipelineMs: s.audioPipelineMs,
+			audioLatencyMode: audioLatencyMode,
 			audioUnderruns: s.audioUnderruns,
 			audioChunks: s.audioChunks,
 			rewindHeld: !!s.rewindHeld,
@@ -2104,6 +2594,9 @@
 			lastError: s.lastError,
 			rewindEntries: s.rewindEntries,
 			rewindTotalBytes: s.rewindTotalBytes,
+			rewindEnabled: !!s.rewindEnabled,
+			rewindBudgetBytes: s.rewindBudgetBytes || 0,
+			rewindIntervalFrames: s.rewindIntervalFrames || 0,
 			optionDefinitions: s.optionDefinitions,
 			optionsChangedCount: s.optionsChangedCount,
 			frameAvailable: !!s.frameSlot,
@@ -2237,6 +2730,20 @@
 		return buf;
 	}
 
+	function rtcPendingInfo() {
+		var s = currentSession();
+		if (!s || !s.rtcPending) return JSON.stringify({ available: false, bytes: 0 });
+		return JSON.stringify({ available: true, bytes: s.rtcPending.bytes });
+	}
+
+	function takeRtcBuffer() {
+		var s = currentSession();
+		if (!s || !s.rtcPending) return null;
+		var buf = s.rtcPending.buffer;
+		s.rtcPending = null;
+		return buf;
+	}
+
 	function sessionInputButton(port, button, pressed) {
 		var s = currentSession();
 		if (!s || !s.worker) return 0;
@@ -2269,6 +2776,8 @@
 			paused: !!(s && s.paused),
 			fast_forward: !!(s && s.fastForward),
 			worker_frames: s ? s.workerFrames : 0,
+			worker_tick_count: s ? s.workerTickCount : 0,
+			worker_log_poll_count: s ? s.workerLogPollCount : 0,
 			emu_frames: s ? s.emuFrames : 0,
 			frames_taken: s ? s.framesTaken : 0,
 			audio_pushed_frames: s ? s.audioPushedFrames : 0,
@@ -2281,6 +2790,7 @@
 			audio_underruns: s ? s.audioUnderruns : 0,
 			audio_chunks: s ? s.audioChunks : 0,
 			audio_trimmed_frames: s ? (s.audioTrimmedFrames || 0) : 0,
+			audio_latency_mode: audioLatencyMode,
 			video_delay_ms: s ? s.audioSyncDelayMs : 0,
 			rewind_held: !!(s && s.rewindHeld),
 			audio_mode: s ? s.audioMode : "",
@@ -2294,6 +2804,9 @@
 			last_error: s ? s.lastError : "",
 			rewind_entries: s ? s.rewindEntries.length : 0,
 			rewind_total_bytes: s ? s.rewindTotalBytes : 0,
+			rewind_enabled: s ? !!s.rewindEnabled : false,
+			rewind_budget_bytes: s ? (s.rewindBudgetBytes || 0) : 0,
+			rewind_interval_frames: s ? (s.rewindIntervalFrames || 0) : 0,
 			options_changed: s ? s.optionsChangedCount : 0,
 			option_definitions: s ? s.optionDefinitions.length : 0,
 			worker_errors: s ? s.errors.length : 0,
@@ -2391,6 +2904,27 @@
 					var value = s.sramReadResults.get(key);
 					s.sramReadResults.delete(key);
 					return JSON.stringify({ ready: true, dataB64: value });
+				},
+				writeRtcBase64: function (b64) {
+					var s = currentSession();
+					if (!s || !s.worker) return 0;
+					s.worker.postMessage({ type: "write_rtc", dataB64: String(b64 || "") });
+					return 1;
+				},
+				readRtcBase64: function (id) {
+					var s = currentSession();
+					if (!s || !s.worker) return 0;
+					s.worker.postMessage({ type: "read_rtc", id: Number(id) | 0 });
+					return 1;
+				},
+				takeRtcRead: function (id) {
+					var s = currentSession();
+					if (!s) return JSON.stringify({ ready: false, dataB64: "" });
+					var rkey = Number(id) | 0;
+					if (!s.rtcReadResults.has(rkey)) return JSON.stringify({ ready: false, dataB64: "" });
+					var rvalue = s.rtcReadResults.get(rkey);
+					s.rtcReadResults.delete(rkey);
+					return JSON.stringify({ ready: true, dataB64: rvalue });
 				}
 			};
 		}
@@ -2440,6 +2974,8 @@
 		pollSessionEvents: pollSessionEvents,
 		sramPendingInfo: sramPendingInfo,
 		takeSramBuffer: takeSramBuffer,
+		rtcPendingInfo: rtcPendingInfo,
+		takeRtcBuffer: takeRtcBuffer,
 
 		// storage
 		getStorageEstimate: getStorageEstimate,
@@ -2454,6 +2990,14 @@
 		backupImportStatus: backupImportStatus,
 		backupImportTakeFile: backupImportTakeFile,
 		backupImportDiscard: backupImportDiscard,
+
+		// library export / import
+		libraryExportFinish: libraryExportFinish,
+		libraryExportStatus: libraryExportStatus,
+		pickLibraryFile: pickLibraryFile,
+		libraryImportStatus: libraryImportStatus,
+		libraryImportCommit: libraryImportCommit,
+		libraryImportDiscard: libraryImportDiscard,
 
 		// probe (Phase 1)
 		putProbe: putProbe,
@@ -2479,6 +3023,7 @@
 		isStandalone: isStandalone,
 		wasInstalled: wasInstalled,
 		isAudioUnlocked: isAudioUnlocked,
-		audioOutputSupported: audioOutputSupported
+		audioOutputSupported: audioOutputSupported,
+		setAudioLatencyMode: setAudioLatencyMode
 	};
 })();

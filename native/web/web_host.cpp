@@ -893,9 +893,11 @@ MIMI_EXPORT const char *mimi_core_get_info_json(void) {
 					: 0.0);
 	size_t state_size = 0;
 	int sram_size = 0;
+	int rtc_size = 0;
 	if (g_loaded) {
 		state_size = retro_serialize_size();
 		sram_size = static_cast<int>(retro_get_memory_size(RETRO_MEMORY_SAVE_RAM));
+		rtc_size = static_cast<int>(retro_get_memory_size(RETRO_MEMORY_RTC));
 	}
 	std::string j = "{";
 	j += "\"systemName\":\"" + json_escape(g_sys_info.library_name != nullptr ? g_sys_info.library_name : "") + "\"";
@@ -916,6 +918,8 @@ MIMI_EXPORT const char *mimi_core_get_info_json(void) {
 	j += ",\"pixelFormat\":" + std::to_string(static_cast<int>(g_pixel_format));
 	j += std::string(",\"supportsSerialize\":") + ((g_loaded && state_size > 0) ? "true" : "false");
 	j += std::string(",\"supportsSaveRam\":") + ((g_loaded && sram_size > 0) ? "true" : "false");
+	j += std::string(",\"supportsRtc\":") + ((g_loaded && rtc_size > 0) ? "true" : "false");
+	j += ",\"rtcSize\":" + std::to_string(g_loaded ? rtc_size : 0);
 	j += ",\"lastError\":\"" + json_escape(g_last_error) + "\"";
 	j += ",\"frameWidth\":" + std::to_string(g_frame_w);
 	j += ",\"frameHeight\":" + std::to_string(g_frame_h);
@@ -1018,6 +1022,30 @@ MIMI_EXPORT size_t mimi_core_write_sram(const uint8_t *buf, size_t size) {
 	if (!g_loaded || !g_inited || buf == nullptr) return 0;
 	const size_t sz = retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
 	void *data = retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
+	if (data == nullptr || sz == 0 || size > sz) return 0;
+	std::memcpy(data, buf, size);
+	return size;
+}
+
+MIMI_EXPORT int mimi_core_rtc_size(void) {
+	if (!g_loaded || !g_inited) return 0;
+	return static_cast<int>(retro_get_memory_size(RETRO_MEMORY_RTC));
+}
+
+MIMI_EXPORT size_t mimi_core_read_rtc(uint8_t *buf, size_t cap) {
+	if (!g_loaded || !g_inited || buf == nullptr) return 0;
+	const size_t sz = retro_get_memory_size(RETRO_MEMORY_RTC);
+	void *data = retro_get_memory_data(RETRO_MEMORY_RTC);
+	if (data == nullptr || sz == 0) return 0;
+	const size_t n = sz < cap ? sz : cap;
+	std::memcpy(buf, data, n);
+	return n;
+}
+
+MIMI_EXPORT size_t mimi_core_write_rtc(const uint8_t *buf, size_t size) {
+	if (!g_loaded || !g_inited || buf == nullptr) return 0;
+	const size_t sz = retro_get_memory_size(RETRO_MEMORY_RTC);
+	void *data = retro_get_memory_data(RETRO_MEMORY_RTC);
 	if (data == nullptr || sz == 0 || size > sz) return 0;
 	std::memcpy(data, buf, size);
 	return size;

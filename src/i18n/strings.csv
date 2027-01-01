@@ -282,3 +282,43 @@ settings.import_cancelled,Import cancelled,Importación cancelada
 confirm.import_title,Import saves?,¿Importar partidas?
 confirm.import_body,"Games: %d matched, %d skipped. Saves: %d new, %d replaced. States: %d new, %d replaced.","Juegos: %d coinciden, %d omitidos. Partidas: %d nuevas, %d reemplazadas. Estados: %d nuevos, %d reemplazados."
 confirm.import_confirm,Import,Importar
+settings.audio_latency,Audio latency,Latencia de audio
+settings.audio_latency_help,Sync picture to sound or respond faster,Sincroniza imagen y sonido o responde antes
+settings.audio_latency_sync,Sync (match video),Sincronizado
+settings.audio_latency_balanced,Balanced,Equilibrado
+settings.audio_latency_low,Low latency,Baja latencia
+settings.quick_resume,Quick resume,Continuar al volver
+settings.quick_resume_help,Offer to continue where you left off,Ofrece continuar donde lo dejaste
+settings.rewind,Rewind,Rebobinar
+settings.rewind_help,Capture keyframes to rewind in game,Captura puntos para retroceder en el juego
+settings.rewind_interval,Rewind detail,Detalle de rebobinado
+settings.rewind_interval_help,Frames between rewind keyframes,Fotogramas entre puntos de rebobinado
+settings.rewind_interval_v,%d frames,%d fotogramas
+settings.rewind_memory,Rewind memory,Memoria de rebobinado
+settings.rewind_memory_help,Maximum memory used by rewind,Memoria máxima usada por rebobinado
+settings.rewind_memory_v,%d MB,%d MB
+settings.export_library,Export library,Exportar biblioteca
+settings.export_library_help,Download installed ROMs as a ZIP,Descarga las ROM instaladas en un ZIP
+settings.import_library,Import library,Importar biblioteca
+settings.import_library_help,Add ROMs from a library ZIP,Añade ROM desde un ZIP de biblioteca
+settings.library_export_busy,Preparing library ZIP...,Preparando ZIP de biblioteca...
+settings.library_export_done,Library exported (%d games),Biblioteca exportada (%d juegos)
+settings.library_export_none,No games to export,No hay juegos para exportar
+settings.library_export_failed,Could not export the library,No se pudo exportar la biblioteca
+settings.library_export_large,Library too large for one ZIP,Biblioteca demasiado grande para un ZIP
+settings.library_import_choose,Choose a library ZIP,Elige un ZIP de biblioteca
+settings.library_import_invalid,Invalid or unsupported library ZIP,ZIP de biblioteca no válido o no compatible
+settings.library_import_duplicates,All games are already installed,Todos los juegos ya están instalados
+settings.library_import_busy,Importing games...,Importando juegos...
+settings.library_import_done,Added %d game(s),Añadidos %d juego(s)
+settings.library_import_cancelled,Import cancelled,Importación cancelada
+settings.library_import_failed,Could not import the library,No se pudo importar la biblioteca
+confirm.library_import_title,Import library,Importar biblioteca
+confirm.library_import_body,Add %d new game(s) (%s MB)? %d already installed will be skipped.,¿Añadir %d juego(s) nuevos (%s MB)? Se omitirán %d ya instalados.
+confirm.library_import_confirm,Import,Importar
+home.resume_title,Continue %s?,¿Continuar %s?
+home.resume_continue,Continue,Continuar
+home.resume_new,Start fresh,Empezar de nuevo
+core_options.scope,Scope,Alcance
+core_options.scope_global,All games (core),Todos los juegos (núcleo)
+core_options.scope_game,This game,Este juego

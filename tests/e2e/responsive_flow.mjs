@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
 	projectRoot, startServer, launchBrowser, newContext, attachLogs, waitForApp,
-	snapshot, waitForSnapshot, sleep, Checks, uiPoint
+	snapshot, waitForSnapshot, sleep, Checks, uiPoint, acceptQuickResumeIfShown
 } from "./lib.mjs";
 
 const PORT = Number(process.env.MIMI_E2E_PORT || 8085);
@@ -164,7 +164,7 @@ async function main() {
 		// Focus is near the end; go back to language, then 10 rows down to CONTROLLER MAPPING.
 		await press(page, Array(20).fill("ArrowUp"), 40);
 		await waitForSnapshot(page, (s) => s.ui.focus_id === "language", 5000, "focus back to language");
-		for (let i = 0; i < 10; i++) {
+		for (let i = 0; i < 15; i++) {
 			const before = (await snapshot(page)).ui.focus_id;
 			await page.keyboard.press("ArrowDown");
 			await sleep(60);
@@ -238,6 +238,7 @@ async function main() {
 
 		// Launch via touch.
 		await tapRect(page, cdp, (snap.ui.game_rects || []).find((r) => r.selected) || snap.ui.game_rects[0]);
+		await acceptQuickResumeIfShown(page);
 		snap = await waitForSnapshot(page, (s) => s.screen === "player" && s.startup_state === 1 && s.frames_presented >= 10 && s.ui && s.ui.touchpad_visible === true, 40000, "player portrait ready");
 		const romId = snap.active_rom_id;
 		checks.ok(romId && romId.length === 64, "player launched from the portrait grid");
@@ -392,6 +393,7 @@ async function main() {
 			// Tapping the system card focused the games; tap the selected game.
 		}
 		await tapRect(page, cdp, gameRect);
+		await acceptQuickResumeIfShown(page);
 		snap = await waitForSnapshot(page, (s) => s.screen === "player" && s.startup_state === 1 && s.frames_presented >= 10, 40000, "relaunch for rotation");
 		const rotRom = snap.active_rom_id;
 		await page.setViewportSize({ width: 914, height: 411 });

@@ -208,6 +208,12 @@ func is_audio_unlocked() -> bool:
 	return int(_j.isAudioUnlocked()) == 1
 
 
+func set_audio_latency_mode(mode: String) -> String:
+	if _j == null:
+		return "sync"
+	return str(_j.setAudioLatencyMode(mode))
+
+
 # ---- session --------------------------------------------------------------
 
 func start_session(args_json: String) -> String:
@@ -313,6 +319,18 @@ func take_sram_buffer() -> Variant:
 	return _j.takeSramBuffer()
 
 
+func rtc_pending_info_json() -> String:
+	if _j == null:
+		return "{\"available\":false,\"bytes\":0}"
+	return str(_j.rtcPendingInfo())
+
+
+func take_rtc_buffer() -> Variant:
+	if _j == null:
+		return null
+	return _j.takeRtcBuffer()
+
+
 # ---- save backups ---------------------------------------------------------
 
 func backup_export_begin() -> bool:
@@ -360,6 +378,43 @@ func take_backup_file(path: String) -> Variant:
 func backup_import_discard() -> void:
 	if _j != null:
 		_j.backupImportDiscard()
+
+
+# ---- library export / import ----------------------------------------------
+
+func library_export_finish(filename: String) -> String:
+	if _j == null:
+		return "{\"ok\":false,\"error\":\"web_bridge_unavailable\"}"
+	return str(_j.libraryExportFinish(filename))
+
+
+func library_export_status_json() -> String:
+	if _j == null:
+		return "{\"ready\":true,\"ok\":false,\"error\":\"web_bridge_unavailable\"}"
+	return str(_j.libraryExportStatus())
+
+
+func pick_library_file() -> String:
+	if _j == null:
+		return "{\"ok\":false,\"error\":\"web_bridge_unavailable\"}"
+	return str(_j.pickLibraryFile())
+
+
+func library_import_status_json() -> String:
+	if _j == null:
+		return "{\"busy\":false,\"ready\":true,\"ok\":false,\"error\":\"web_bridge_unavailable\"}"
+	return str(_j.libraryImportStatus())
+
+
+func library_import_commit() -> String:
+	if _j == null:
+		return "{\"ok\":false,\"error\":\"web_bridge_unavailable\"}"
+	return str(_j.libraryImportCommit())
+
+
+func library_import_discard() -> void:
+	if _j != null:
+		_j.libraryImportDiscard()
 
 
 # ---- buffer helpers -------------------------------------------------------

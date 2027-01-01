@@ -235,6 +235,38 @@ export async function runSmoke(coreId, romPath, opts = {}) {
 		sramChecked = "ok(" + sramSize + " bytes)";
 	}
 
+	// ---- RTC (RETRO_MEMORY_RTC) ----
+	const rtcSize = M._mimi_core_rtc_size();
+	let rtcChecked = "none";
+	if (rtcSize > 0) {
+		const buf = M._malloc(rtcSize);
+		const rn = M.ccall("mimi_core_read_rtc", "number", ["number", "number"], [buf, rtcSize]);
+		check(rn === rtcSize, "read_rtc returned " + rn + " expected " + rtcSize);
+		const orig = Buffer.from(M.HEAPU8.subarray(buf, buf + rtcSize));
+		for (let i = 0; i < rtcSize; i++) M.HEAPU8[buf + i] = (i * 11 + 5) & 0xff;
+		check(M._mimi_core_write_rtc(buf, rtcSize) === rtcSize, "write_rtc failed");
+		for (let i = 0; i < 20; i++) M._mimi_core_run();
+		M._mimi_core_audio_clear();
+		const buf2 = M._malloc(rtcSize);
+		check(M._mimi_core_read_rtc(buf2, rtcSize) === rtcSize, "second read_rtc failed");
+		for (let i = 0; i < rtcSize; i++) {
+			check(M.HEAPU8[buf2 + i] === ((i * 11 + 5) & 0xff), "rtc write did not persist at byte " + i);
+		}
+		// restore original bytes and check invalid sizes are rejected
+		M.HEAPU8.set(orig, buf);
+		M._mimi_core_write_rtc(buf, rtcSize);
+		check(M._mimi_core_write_rtc(buf, rtcSize + 1) === 0, "write_rtc accepted oversized buffer");
+		M._free(buf2);
+		M._free(buf);
+		rtcChecked = "ok(" + rtcSize + " bytes)";
+	} else {
+		const buf = M._malloc(8);
+		check(M._mimi_core_read_rtc(buf, 8) === 0, "read_rtc should be empty when rtcSize is 0");
+		check(M._mimi_core_write_rtc(buf, 8) === 0, "write_rtc should be rejected when rtcSize is 0");
+		M._free(buf);
+		rtcChecked = "none";
+	}
+
 	// ---- reset + deinit ----
 	M._mimi_core_reset();
 	M._mimi_core_run();
@@ -260,6 +292,8 @@ export async function runSmoke(coreId, romPath, opts = {}) {
 		stateSize,
 		sramSize,
 		sram: sramChecked,
+		rtcSize,
+		rtc: rtcChecked,
 		unsupported: unsupported.length
 	};
 	return { summary, logs, unsupported, optDefs };

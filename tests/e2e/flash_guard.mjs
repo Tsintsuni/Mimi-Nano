@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
 	projectRoot, startServer, launchBrowser, newContext, attachLogs, waitForApp,
-	snapshot, waitForSnapshot, sleep, Checks, clickUiRect
+	snapshot, waitForSnapshot, sleep, Checks, clickUiRect, acceptQuickResumeIfShown
 } from "./lib.mjs";
 
 const PORT = Number(process.env.MIMI_E2E_PORT || 8097);
@@ -39,6 +39,7 @@ async function launchFirstGame(page) {
 	await sleep(250);
 	snap = await waitForSnapshot(page, (s) => s.screen === "home" && s.ui && s.ui.game_rects && s.ui.game_rects.length > 0, 8000, "home card");
 	await clickUiRect(page, snap.ui.game_rects[0]);
+	await acceptQuickResumeIfShown(page);
 	await waitForSnapshot(page, (s) => s.screen === "player" && s.startup_state === 1, 40000, "player startup");
 	return await waitForSnapshot(page, (s) => s.frames_presented >= 15, 15000, "game frames");
 }

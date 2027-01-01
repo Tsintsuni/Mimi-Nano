@@ -162,6 +162,13 @@ Session:
   `takeThumbBuffer(frame) -> ArrayBuffer|null`, `thumbRequest(frame)`.
 - `pollSessionEvents() -> JSON {messages:[],logs:[],errors:[]}` (drained).
 - `sramPendingInfo() -> JSON {available,bytes}`, `takeSramBuffer()`.
+- `rtcPendingInfo() -> JSON {available,bytes}`, `takeRtcBuffer()` (RTC region,
+  follow-up 38).
+- `setAudioLatencyMode(mode)` (`sync|balanced|low_latency`) and snapshot
+  `audio_latency_mode` (follow-up 38).
+- Library portability: `libraryExportFinish(filename)`,
+  `libraryExportStatus()`, `pickLibraryFile()`, `libraryImportStatus()`,
+  `libraryImportCommit()`, `libraryImportDiscard()` (follow-up 38).
 
 Browser services:
 - `getVisibilitySeq()`, `isHidden()`, `setWakeLock(on)`, `setBackGuard(on)`,
@@ -213,13 +220,17 @@ cheats,diskControl},frameSerial,rewindEnabled}`, `start_error {message}`,
 {id,dataB64}`, `sram_written {id,bytes}`, `message {text}`, `log {text}`,
 `error {message}`.
 
-Pacing: `setTimeout(tick, 1)` loop; deadline schedule `performance.now()`.
+Pacing: a single timer per next frame deadline (`scheduleTick(delayMs)` /
+`nextTickDelay()`, follow-up 38; previously a `setTimeout(tick, 1)` poll);
+deadline schedule `performance.now()`. While paused no frame timer and no
+log-poll interval are scheduled (the worker sleeps until a message wakes it).
 Normal: at most 2 frames per tick, `frameInterval = 1000/fps`. Fast-forward:
 at most 4 frames per tick with `frameInterval/4` steps (4x speed). If more
 than 250 ms behind, the deadline resets to now (drops missed frames, no
-catch-up burst). Paused or stopped runs zero frames. After running, the
-newest non-duplicate frame (by serial) is copied out of WASM and posted once;
-audio is copied and posted at the end of each tick with frames > 0.
+catch-up burst). After running, the newest non-duplicate frame (by serial) is
+copied out of WASM and posted once; audio is copied and posted at the end of
+each tick with frames > 0. `stats {ticks, logPolls}` is posted once per
+second while awake (snapshot `worker_tick_count`, `worker_log_poll_count`).
 
 Queue caps: main thread keeps only the latest unconsumed video frame; audio
 queue holds at most `1.5 * sampleRate` stereo frames, dropping oldest chunks
@@ -631,3 +642,16 @@ hex), name, title, ext, system, size, addedAt, data: ArrayBuffer}`) and `meta`
 - Landscape: `PlayerLayout.landscape_regions()` reserves a top strip (shoulders/SEL/START + centered Rebobinar/Menú/Avance rápido) and left/right panels (D-pad/face); `video_rect` fits only the centre rect, so controls never overlap the picture. Phone landscape 817x327 video 303.3x273 at (256.8,54), transport dock gap 153 px.
 - App background frame-gap threshold 900 ms so Chrome HOME/return auto-pause works reliably; portrait Home system chips 104 px strip (48 px per chip).
 - Verification: headless 304; responsive_flow 80; transport_flow 27; phone_controls 41; phone_responsive 35; phone_matrix 149/149.
+
+## Follow-up 38 - RTC, quick resume, latency modes, per-game options, library ZIP, rewind settings, es_MX core options, sleeping worker
+
+- **RTC:** shim `mimi_core_rtc_size/read_rtc/write_rtc` over `RETRO_MEMORY_RTC`; `info` JSON `supportsRtc/rtcSize`. Worker `rtc` messages mirror `sram` (baseline at start, compare every 30 emulated frames, pause edge, `flush_sram`, `unserialize`, `rewind_load`, stop); `start` accepts `rtcData(transfer)`. Bridge `rtcPendingInfo()/takeRtcBuffer()`, session fields `rtcPending`; test hooks `writeRtcBase64/readRtcBase64/takeRtcRead`. `WebHost` writes `user://saves/<id>.rtc`; SRAM/RTC runtime writes share `_write_saved_bytes()` with a 5 s IDBFS sync throttle (forced on `stop_session`).
+- **Rewind settings:** Config `rewind_enabled`, `rewind_interval_frames` (15/30/60), `rewind_budget_mb` (16/32/64); Settings rows `rewind_enabled/rewind_interval/rewind_memory`; `SessionBridge.start_session` -> `WebHost.set_rewind_*`; worker `started` includes `rewindEnabled/rewindBudgetBytes/rewindIntervalFrames`.
+- **Audio latency:** Config `audio_latency_mode` `sync|balanced|low_latency`; App -> `MimiBridge.setAudioLatencyMode`; bridge `AUDIO_LATENCY_MODES = {sync:1, balanced:0.5, low_latency:0}` scales `audioSyncDelayMs`, `chooseAudioLead` caps the base lead to `AUDIO_MIN_LEAD_SEC` in `low_latency`, `setAudioLatencyMode` flushes the frame queue, snapshots expose `audio_latency_mode`.
+- **Quick resume:** `StateStore` resume files `user://states/<key>.resume.state|.json`; Player exits via bounded capture (`_start_quick_resume_capture`/`_update_quick_resume_capture`, drains `get_status()` to collect the worker state result), `on_app_hidden` refreshes it. Home ResumeSheet (`ui.resume_sheet_open/title/buttons`) with Continue / Start fresh / Cancel; signals `play_requested` (continue) and `play_fresh_requested`. Player debug `resume_loaded/resume_available/resume_capture_pending/resume_load_pending`; App debug `resume_files`.
+- **Per-game options:** `Config.game_core_options`; `CoreOptions.get_effective_values(core_path, defs, game_id)` / `apply_overrides(host, core_path, game_id)`; live CoreOptionsPanel scope row (opens global; game scope includes per-game + live host values); Reset clears the active scope; `Library.delete_game` drops the game's overrides.
+- **es_MX options:** `tests/fixtures/core_options_en.json`, `scripts/gen_core_options_i18n.py`, `src/core/core_options_i18n.gd` `localize()`; panels render localized copies.
+- **Library ZIP:** bridge `libraryExportFinish/Status` (`MimiNano-Library-YYYYMMDD-HHMM.zip`, stored entries `mimi-library.json` + `roms/<sha256>.<ext>`), `pickLibraryFile`, `libraryImportStatus` (validates manifest, scores ROMs by size + SHA-256), `libraryImportCommit` (writes IndexedDB, refreshes library cache), `libraryImportDiscard`; GDScript `LibraryBackup` model + `LibraryBackupService`; Settings rows `export_library/import_library`, debug `library_plan/library_last_export/library_last_import`.
+- **Back guard:** deferred `history.back()` (30 ms) when disabling, cancelled if re-enabled, own popstate counted via `pendingSilentBacks`.
+- **Worker sleep / battery:** one timer per next frame deadline (`scheduleTick(delayMs)`, `nextTickDelay`), no timer/log interval while paused; `stats {ticks, logPolls}` posted once per second while awake -> snapshot `worker_tick_count`, `worker_log_poll_count`.
+- **Tests:** `tests/web/node/rtc_test.mjs`, `tests/e2e/features_flow.mjs` (RTC, quick resume, rewind settings, latency modes, per-game options, es_MX options, RTC backup, battery counters), `tests/e2e/library_portability.mjs`; lib helper `acceptQuickResumeIfShown`.

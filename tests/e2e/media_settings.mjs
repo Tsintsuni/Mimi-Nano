@@ -52,7 +52,7 @@ async function main() {
 		// ---- Settings: Controller mapping screen ----------------------------
 		await press(page, ["v"]);
 		await waitForSnapshot(page, (s) => s.screen === "settings" && s.ui && s.ui.focus_id === "language", 8000, "settings");
-		await press(page, Array(10).fill("ArrowDown"), 60); // language(0)+10 -> controller_mapping(10)
+		await press(page, Array(15).fill("ArrowDown"), 60); // language(0)+15 -> controller_mapping(15)
 		await sleep(200);
 		checks.equal((await snapshot(page)).ui.focus_id, "controller_mapping", "controller mapping row reachable");
 		await press(page, ["Enter"]);

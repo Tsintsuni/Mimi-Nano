@@ -58,6 +58,11 @@ Run-Suite "headless run_tests.gd" {
 Run-Suite "node make_gb_rom.mjs" {
 	& node tests/web/node/make_gb_rom.mjs
 }
+Run-Suite "node rtc_test.mjs" {
+	$out = & node tests/web/node/rtc_test.mjs 2>&1 | ForEach-Object { "$_" }
+	$out | Where-Object { $_ -match '^(PASS|FAIL) rtc|^  FAIL|^\[rtc\] [0-9]' } | ForEach-Object { Write-Host $_ }
+	if (-not ($out | Where-Object { $_ -match '^\[rtc\] [0-9]+ passed, 0 failed' })) { $global:LASTEXITCODE = 1 }
+}
 Run-Suite "node flash_metric.mjs" {
 	$out = & node tests/web/node/flash_metric.mjs 2>&1 | ForEach-Object { "$_" }
 	$out | Where-Object { $_ -match '^(PASS|FAIL) flash_metric|^  FAIL' } | ForEach-Object { Write-Host $_ }
@@ -90,7 +95,9 @@ if (-not $SkipE2E) {
 		"tests/e2e/save_backup.mjs",
 		"tests/e2e/responsive_flow.mjs",
 		"tests/e2e/touch_home.mjs",
-		"tests/e2e/transport_flow.mjs"
+		"tests/e2e/transport_flow.mjs",
+		"tests/e2e/features_flow.mjs",
+		"tests/e2e/library_portability.mjs"
 	)
 	if ($allPresent) { $e2e += "tests/e2e/core_matrix.mjs" } else { Write-Host "  NOTE: core_matrix.mjs skipped (missing ROM fixtures)" }
 	foreach ($script in $e2e) {

@@ -23,13 +23,15 @@ export function makeGbRom(opts = {}) {
 	rom.set(entry, 0x100);
 	const logo = hexBytes("CEED6666CC0D000B03730083000C000D0008111F8889000EDCCC6EE6DDDDD999BBBB67636E0EECCCDDDC999FBBB9333E");
 	rom.set(logo, 0x104);
-	const title = new TextEncoder().encode(opts.sram ? "MIMI SRAM" : "MIMI E2E");
+	const title = new TextEncoder().encode(opts.rtc ? "MIMI RTC" : (opts.sram ? "MIMI SRAM" : "MIMI E2E"));
 	rom.set(title, 0x134);
 	rom[0x143] = 0x00;
-	// Cart type: 0x00 ROM only; 0x03 MBC1+RAM+BATTERY for the SRAM variant.
-	rom[0x147] = opts.sram ? 0x03 : 0x00;
+	// Cart type: 0x00 ROM only; 0x03 MBC1+RAM+BATTERY for the SRAM variant;
+	// 0x10 MBC3+TIMER+RAM+BATTERY for the RTC variant (real-time clock memory;
+	// this is the Pokemon Gold/Silver cartridge type both cores recognize).
+	rom[0x147] = opts.rtc ? 0x10 : (opts.sram ? 0x03 : 0x00);
 	rom[0x148] = 0x00;
-	rom[0x149] = opts.sram ? 0x02 : 0x00; // 8 KiB save RAM
+	rom[0x149] = opts.rtc ? 0x03 : (opts.sram ? 0x02 : 0x00); // 32 KiB / 8 KiB / none
 	rom[0x14a] = 0x01;
 	rom[0x14b] = 0x33;
 	rom[0x14c] = 0x00;
@@ -54,4 +56,7 @@ if (isMain) {
 	const sramPath = path.join(outDir, "synthetic_gb_sram.gb");
 	fs.writeFileSync(sramPath, makeGbRom({ sram: true }));
 	console.log("[make_gb_rom] wrote " + sramPath + " (" + fs.statSync(sramPath).size + " bytes)");
+	const rtcPath = path.join(outDir, "synthetic_gb_rtc.gb");
+	fs.writeFileSync(rtcPath, makeGbRom({ rtc: true }));
+	console.log("[make_gb_rom] wrote " + rtcPath + " (" + fs.statSync(rtcPath).size + " bytes)");
 }

@@ -77,8 +77,8 @@ const char *mimi_core_get_option_values_json(void);
 // {"systemName","systemVersion","validExtensions","needFullpath",
 //  "blockExtract","fps","sampleRate","baseWidth","baseHeight","maxWidth",
 //  "maxHeight","aspectRatio","pixelFormat","supportsSerialize",
-//  "supportsSaveRam","lastError","frameWidth","frameHeight","frameSerial",
-//  "framesPresented","loaded"}
+//  "supportsSaveRam","supportsRtc","rtcSize","lastError","frameWidth",
+//  "frameHeight","frameSerial","framesPresented","loaded"}
 const char *mimi_core_get_info_json(void);
 
 // JSON object rebuilt on every call and clearing the queues:
@@ -119,6 +119,16 @@ int mimi_core_sram_size(void);
 size_t mimi_core_read_sram(uint8_t *buf, size_t cap);
 // Copies size bytes into core SRAM; returns bytes written, 0 on failure.
 size_t mimi_core_write_sram(const uint8_t *buf, size_t size);
+
+// ---- RTC (RETRO_MEMORY_RTC) ------------------------------------------------
+
+// Size in bytes of the core's RTC memory region (0 when the core/cartridge
+// has none: Nestopia always, others unless the loaded game uses a clock).
+int mimi_core_rtc_size(void);
+// Copies min(size, cap) RTC bytes; returns bytes copied (0 if no RTC).
+size_t mimi_core_read_rtc(uint8_t *buf, size_t cap);
+// Copies size bytes into core RTC memory; returns bytes written, 0 on failure.
+size_t mimi_core_write_rtc(const uint8_t *buf, size_t size);
 
 #ifdef __cplusplus
 }

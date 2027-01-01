@@ -136,6 +136,7 @@ func _ready() -> void:
 	Config.changed.connect(_on_config_changed)
 	Library.changed.connect(_refresh_debug_state)
 	Locale.locale_changed.connect(_refresh_debug_state)
+	_apply_audio_latency_mode()
 	_fit_viewport()
 	_show_home()
 	if not OS.get_environment("MIMI_CAPTURE_DIR").is_empty():
@@ -199,6 +200,16 @@ func _on_config_changed(key: String) -> void:
 		_fit_viewport()
 	elif key == "body_text_size":
 		request_ui_redraw()
+	elif key == "audio_latency_mode":
+		_apply_audio_latency_mode()
+
+
+## Tells the JS bridge how much video delay to trade for A/V sync
+## (Config.audio_latency_mode: sync / balanced / low_latency).
+func _apply_audio_latency_mode() -> void:
+	if _bridge == null or not _bridge.is_available():
+		return
+	_bridge.set_audio_latency_mode(Config.get_audio_latency_mode())
 
 
 func request_ui_redraw() -> void:
@@ -456,6 +467,7 @@ func _show_home() -> void:
 	_screen_name = "home"
 	var home: Control = HOME_SCENE.instantiate()
 	home.connect("play_requested", Callable(self, "_on_play_requested"))
+	home.connect("play_fresh_requested", Callable(self, "_on_play_fresh_requested"))
 	home.connect("settings_requested", Callable(self, "_show_settings"))
 	if not _home_state.is_empty():
 		home.set("initial_state", _home_state.duplicate(true))
@@ -504,6 +516,14 @@ func _show_core_settings() -> void:
 
 
 func _on_play_requested(core_path: String, rom_path: String, system_name: String) -> void:
+	_start_player(core_path, rom_path, system_name, true)
+
+
+func _on_play_fresh_requested(core_path: String, rom_path: String, system_name: String) -> void:
+	_start_player(core_path, rom_path, system_name, false)
+
+
+func _start_player(core_path: String, rom_path: String, system_name: String, resume_on_load: bool) -> void:
 	_capture_home_state()
 	Controls.activate_profile(ControllerBindings.profile_for_core(core_path))
 	var effects_key := GameKey.make(system_name, rom_path)
@@ -516,6 +536,7 @@ func _on_play_requested(core_path: String, rom_path: String, system_name: String
 	player.set("core_path", core_path)
 	player.set("rom_path", rom_path)
 	player.set("system_name", system_name)
+	player.set("resume_on_load", resume_on_load)
 	player.set("video_sink", Callable(self, "show_game_video"))
 	player.set("video_clear", Callable(self, "clear_game_video"))
 	player.set("video_geometry_sink", Callable(self, "set_game_video_geometry"))
@@ -675,11 +696,28 @@ func _refresh_debug_state() -> void:
 			var st: Dictionary = h.get_startup_status()
 			startup_state = int(st.get("state", 0))
 	var sram_size_on_disk := 0
+	var rtc_size_on_disk := 0
 	var active_rom := str(_active_game.get("rom", ""))
 	if active_rom.begins_with("rom://"):
-		var sram_path := "user://saves/%s.srm" % active_rom.substr("rom://".length())
+		var active_id := active_rom.substr("rom://".length())
+		var sram_path := "user://saves/%s.srm" % active_id
 		if FileAccess.file_exists(sram_path):
 			sram_size_on_disk = FileAccess.get_size(sram_path)
+		var rtc_path := "user://saves/%s.rtc" % active_id
+		if FileAccess.file_exists(rtc_path):
+			rtc_size_on_disk = FileAccess.get_size(rtc_path)
+	var resume_files := 0
+	var states_dir := DirAccess.open("user://states")
+	if states_dir != null:
+		states_dir.list_dir_begin()
+		var entry_name := states_dir.get_next()
+		while not entry_name.is_empty():
+			if not states_dir.current_is_dir() and entry_name.ends_with(".resume.state"):
+				var full := "user://states/" + entry_name
+				if FileAccess.get_size(full) > 0 and FileAccess.file_exists(full.replace(".resume.state", ".resume.json")):
+					resume_files += 1
+			entry_name = states_dir.get_next()
+		states_dir.list_dir_end()
 	var panel := _player_panel_name(ps)
 	var state_slots: Array = []
 	var store_variant: Variant = ps.get("state_store", null)
@@ -697,6 +735,8 @@ func _refresh_debug_state() -> void:
 		"panel": panel,
 		"state_slots": state_slots,
 		"sram_size_on_disk": sram_size_on_disk,
+		"rtc_size_on_disk": rtc_size_on_disk,
+		"resume_files": resume_files,
 		"screen": _screen_name,
 		"active_rom_id": active_rom.substr("rom://".length()) if active_rom.begins_with("rom://") else "",
 		"locale": Locale.current_locale,

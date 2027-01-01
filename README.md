@@ -69,9 +69,38 @@ ningún servidor.
 - Pestañas de Inicio SISTEMAS / RECIENTES / FAVORITOS, agregar juegos con el
   selector de archivos de Android (varios archivos y ZIP), gestionar/eliminar
   juegos y uso de almacenamiento.
-- SRAM por juego, 4 ranuras de guardado con miniaturas, carrusel de rebobinado
-  con fotogramas clave capturados, opciones por núcleo en vivo (definiciones en
-  caché) y shaders WebGL apilables (predeterminado "Sin shaders").
+- SRAM y reloj en tiempo real (RTC) por juego (los cartuchos con reloj, como
+  Pokémon Oro/Plata o los Zelda Oracle, conservan su hora entre sesiones; el
+  RTC también se incluye en las copias de seguridad), 4 ranuras de guardado
+  con miniaturas, carrusel de rebobinado con fotogramas clave capturados,
+  opciones por núcleo en vivo (definiciones en caché) y shaders WebGL
+  apilables (predeterminado "Sin shaders").
+- Continuar al volver (quick resume): al salir de un juego o pasar la
+  aplicación a segundo plano se guarda una instantánea automática (fuera de
+  las 4 ranuras manuales). Al tocar de nuevo la tarjeta del juego aparece una
+  hoja inferior con **Continuar / Empezar de nuevo / Cancelar**; una pulsación
+  larga sobre la tarjeta continúa directamente. Se puede desactivar en Ajustes.
+- Rebobinado configurable (activado/desactivado, detalle de 15/30/60
+  fotogramas y memoria de 16/32/64 MB) y modo de latencia de audio
+  (**Sincronizado**, **Equilibrado** o **Baja latencia**): en Baja latencia la
+  imagen se muestra al instante (respuesta táctil inmediata) a costa de que el
+  sonido puede ir retrasado por la latencia de salida del dispositivo; en
+  Sincronizado el video se retrasa para que imagen y sonido lleguen juntos.
+- Opciones de núcleo en dos alcances: **Todos los juegos (núcleo)** o **Este
+  juego** (las opciones por juego tienen prioridad sobre las globales). Las
+  etiquetas y descripciones de las opciones de los cuatro núcleos se muestran
+  traducidas al español de México (tabla incluida; los nombres propios de
+  paletas se conservan).
+- Portabilidad de la biblioteca en Ajustes: **Exportar biblioteca** descarga
+  un ZIP con las ROM instaladas y sus metadatos (`mimi-library.json` +
+  `roms/<sha256>.<ext>`); **Importar biblioteca** valida el ZIP, verifica cada
+  ROM por SHA-256, muestra cuántos juegos son nuevos u omitidos y solo escribe
+  tras confirmar. Las partidas guardadas siguen teniendo su propia copia
+  (Exportar/Importar partidas).
+- El worker de emulación duerme cuando el juego está en pausa (sin
+  temporizadores de fotogramas ni sondeo de registros) y despierta solo con
+  el siguiente plazo de fotograma o al llegar un mensaje, para reducir el
+  consumo de batería en el teléfono.
 - Copias de seguridad de partidas en Ajustes: **Exportar partidas** descarga un
   ZIP `MimiNano-Saves-AAAAMMDD-HHMM.zip` con las baterías `.srm` y las 4
   ranuras de estados (metadatos y miniaturas) de todos los juegos con datos;
@@ -199,7 +228,10 @@ rendimiento están en `docs/android-test.md`.
   carátulas, trucos, firmware, descargas de núcleos, carpetas ni servicios en
   línea.
 - Las etiquetas y descripciones de las opciones de los núcleos provienen de los
-  propios núcleos (en inglés).
+  propios núcleos; la interfaz las traduce al español de México con una tabla
+  incluida para los cuatro núcleos fijados (si un núcleo añade una opción nueva,
+  se muestra en inglés hasta actualizar la tabla). Los nombres de paletas y de
+  consolas se conservan tal cual.
 - Interfaz adaptable: el lienzo de Godot se renderiza a la resolución física
   ajustada de la ventana con coordenadas lógicas en píxeles CSS; la tipografía
   es Press Start 2P de 12/11/16 px, los botones y filas miden 48 px o más y el

@@ -31,6 +31,15 @@ const TOUCH_OPACITY_DEFAULT := 65
 const TOUCH_SCALE_MIN := 80
 const TOUCH_SCALE_MAX := 130
 const TOUCH_SCALE_DEFAULT := 100
+## Rewind presets: keyframe interval in emulated frames and ring size in MiB.
+const REWIND_INTERVALS: Array[int] = [15, 30, 60]
+const REWIND_INTERVAL_DEFAULT := 30
+const REWIND_BUDGETS_MB: Array[int] = [16, 32, 64]
+const REWIND_BUDGET_DEFAULT := 32
+## A/V sync vs. input responsiveness. "sync" keeps video delayed to match the
+## device's audio output latency; "low_latency" presents frames immediately.
+const AUDIO_LATENCY_MODES: Array[String] = ["sync", "balanced", "low_latency"]
+const AUDIO_LATENCY_DEFAULT := "sync"
 
 const DEFAULTS := {
 	"pause_hint_seen": false,
@@ -46,6 +55,12 @@ const DEFAULTS := {
 	"aspect_mode": "core",
 	"controller_bindings": {},
 	"core_options": {},
+	"game_core_options": {},
+	"rewind_enabled": true,
+	"rewind_interval_frames": REWIND_INTERVAL_DEFAULT,
+	"rewind_budget_mb": REWIND_BUDGET_DEFAULT,
+	"quick_resume": true,
+	"audio_latency_mode": AUDIO_LATENCY_DEFAULT,
 	"recent_games": [],
 	"favorite_games": [],
 	"shader_default": {},
@@ -185,6 +200,59 @@ func get_core_options() -> Dictionary:
 
 func set_core_options(options: Dictionary) -> bool:
 	return set_value("core_options", options)
+
+
+func get_game_core_options() -> Dictionary:
+	return (data.get("game_core_options", {}) as Dictionary).duplicate(true)
+
+
+func set_game_core_options(options: Dictionary) -> bool:
+	return set_value("game_core_options", options)
+
+
+func get_rewind_enabled() -> bool:
+	return bool(data.get("rewind_enabled", true))
+
+
+func set_rewind_enabled(enabled: bool) -> bool:
+	return set_value("rewind_enabled", enabled)
+
+
+func get_rewind_interval_frames() -> int:
+	return int(data.get("rewind_interval_frames", REWIND_INTERVAL_DEFAULT))
+
+
+func set_rewind_interval_frames(frames: int) -> bool:
+	return set_value("rewind_interval_frames", frames)
+
+
+func get_rewind_budget_mb() -> int:
+	return int(data.get("rewind_budget_mb", REWIND_BUDGET_DEFAULT))
+
+
+func set_rewind_budget_mb(megabytes: int) -> bool:
+	return set_value("rewind_budget_mb", megabytes)
+
+
+func get_rewind_budget_bytes() -> int:
+	return get_rewind_budget_mb() * 1024 * 1024
+
+
+func get_quick_resume() -> bool:
+	return bool(data.get("quick_resume", true))
+
+
+func set_quick_resume(enabled: bool) -> bool:
+	return set_value("quick_resume", enabled)
+
+
+func get_audio_latency_mode() -> String:
+	var mode := str(data.get("audio_latency_mode", AUDIO_LATENCY_DEFAULT))
+	return mode if mode in AUDIO_LATENCY_MODES else AUDIO_LATENCY_DEFAULT
+
+
+func set_audio_latency_mode(mode: String) -> bool:
+	return set_value("audio_latency_mode", mode)
 
 
 func get_recent_games() -> Array:
@@ -369,6 +437,21 @@ func _validate(key: String, value: Variant) -> Variant:
 			return ControllerBindings.sanitize_profiles(value)
 		"core_options":
 			return sanitize_core_options(value)
+		"game_core_options":
+			return sanitize_game_core_options(value)
+		"rewind_enabled":
+			return bool(value) if value is bool else true
+		"rewind_interval_frames":
+			var interval_v := int(value) if (value is int or value is float) else REWIND_INTERVAL_DEFAULT
+			return interval_v if interval_v in REWIND_INTERVALS else REWIND_INTERVAL_DEFAULT
+		"rewind_budget_mb":
+			var budget_v := int(value) if (value is int or value is float) else REWIND_BUDGET_DEFAULT
+			return budget_v if budget_v in REWIND_BUDGETS_MB else REWIND_BUDGET_DEFAULT
+		"quick_resume":
+			return bool(value) if value is bool else true
+		"audio_latency_mode":
+			var latency_mode := str(value) if value != null else ""
+			return latency_mode if latency_mode in AUDIO_LATENCY_MODES else AUDIO_LATENCY_DEFAULT
 		"recent_games":
 			return RecentGames.sanitize(value)
 		"favorite_games":
@@ -401,3 +484,36 @@ func sanitize_core_options(value: Variant) -> Dictionary:
 		if not options.is_empty():
 			out[core] = options
 	return out
+
+
+## Per-game core option overrides keyed by ROM SHA-256 id (64 hex chars).
+func sanitize_game_core_options(value: Variant) -> Dictionary:
+	if not value is Dictionary:
+		return {}
+	var out := {}
+	for raw_game: Variant in value:
+		var game_id := str(raw_game).strip_edges().to_lower()
+		var raw_options: Variant = (value as Dictionary)[raw_game]
+		if not _is_rom_id(game_id) or not raw_options is Dictionary:
+			continue
+		var options := {}
+		for raw_key: Variant in raw_options:
+			var option_key := str(raw_key).strip_edges()
+			var option_value: Variant = (raw_options as Dictionary)[raw_key]
+			if option_key.is_empty() or not (option_value is String or option_value is int or option_value is float or option_value is bool):
+				continue
+			options[option_key] = str(option_value)
+		if not options.is_empty():
+			out[game_id] = options
+	return out
+
+
+static func _is_rom_id(text: String) -> bool:
+	if text.length() != 64:
+		return false
+	for index in text.length():
+		var code := text.unicode_at(index)
+		var hex := (code >= 48 and code <= 57) or (code >= 97 and code <= 102)
+		if not hex:
+			return false
+	return true

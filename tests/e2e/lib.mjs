@@ -113,6 +113,36 @@ export async function snapshot(page) {
 	return page.evaluate(() => (window.__mimiTest && window.__mimiTest.snapshot) ? window.__mimiTest.snapshot() : null);
 }
 
+// Quick resume (default on) opens a bottom sheet when a game with a stored
+// snapshot is launched from Home. Suites that only care about the game
+// starting accept "Continue" (focused first) here. Suites that exercise the
+// sheet itself call snapshot()/keyboard directly instead.
+export async function acceptQuickResumeIfShown(page, waitMs = 2500) {
+	const deadline = Date.now() + waitMs;
+	while (Date.now() < deadline) {
+		const snap = await snapshot(page);
+		if (!snap) { await sleep(100); continue; }
+		if (snap.screen === "player") return false;
+		if (snap.ui && snap.ui.resume_sheet_open === true) {
+			await sleep(260);
+			await page.keyboard.press("Enter");
+			for (let i = 0; i < 20; i++) {
+				await sleep(120);
+				const after = await snapshot(page);
+				if (after && (after.screen === "player" || (after.ui && after.ui.resume_sheet_open === false))) break;
+			}
+			return true;
+		}
+		await sleep(100);
+	}
+	return false;
+}
+
+export async function launchFromHome(page) {
+	await page.keyboard.press("Enter");
+	await acceptQuickResumeIfShown(page);
+}
+
 export async function waitForSnapshot(page, predicate, timeout = 30000, label = "snapshot condition") {
 	const deadline = Date.now() + timeout;
 	let last = null;

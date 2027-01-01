@@ -721,3 +721,86 @@ smoke 4/4 (Gambatte, mGBA, Nestopia, Snes9x); `pwa_smoke` 32/32;
   with `version.json` commit `f4b84b5cbe0a`,
   `/source/mimi-nano-source-f4b84b5cbe0a.tar.gz` and `flash_metric.js`
   (HTTP 200).
+
+## Follow-up 38 - RTC, quick resume, latency modes, per-game options, library ZIP, rewind settings, es_MX core options, battery (2026-12-31)
+
+### Desktop (headless Edge, final build/web)
+
+- `scripts\test_all.ps1` on the final export (after the stats-counter
+  rebuild and re-export): exit 0, **ALL SUITES PASSED** - every suite listed in
+  the "Full desktop sweep" bullet below, including `features_flow` 58/58 and
+  `library_portability` 40/40.
+- `node tests/web/node/rtc_test.mjs`: 6/6. Synthetic MBC3+TIMER cartridge
+  (`synthetic_gb_rtc.gb`, header 0x147 = 0x10) exposes RTC on Gambatte (8 B)
+  and mGBA (48 B); write/read/persist round-trip holds after 20 frames; the
+  plain GB ROM reports 0 B and rejects RTC access.
+- `features_flow.mjs` (58 checks): Settings rows Audio latency / Quick resume /
+  Rebobinar / Detalle / Memoria / Exportar-Importar biblioteca; low_latency
+  mode reports `video_delay_ms = 0` with `audio_pipeline_ms > 0`, sync mode
+  delays video (41 ms measured in headless Edge) and `balanced` scales the
+  delay factor 0.5 in the bridge; rewind settings reach the worker
+  (`rewind_interval_frames` 60, `rewind_budget_bytes` 64 MiB, `rewind_enabled`
+  false -> 0 keyframes); RTC bytes written in session 1 land in
+  `user://saves/<id>.rtc` (8 B) and are restored into a freshly launched core
+  after Continue; quick-resume sheet (Continue / Start fresh / Cancel, back
+  guard, Cancel stays on Home, Start fresh deletes the snapshot); per-game
+  core option precedence (game override `auto` wins over global `GBC` only for
+  that game; other game starts from `disabled`); live panel shows es_MX label
+  "Colorización GB"; save backup ZIP carries `saves/<id>.rtc` with `rtc_size`.
+- Battery counters (snapshot `worker_tick_count` / `worker_log_poll_count`),
+  measured while a Game Boy session played and then paused:
+  - playing 1.6 s: 93 frames presented, **168 worker timer ticks** (~105/s;
+    the old 1 ms `setTimeout(tick, 1)` poll woke ~1000 times/s), 3 log polls
+    (~2/s);
+  - paused (pause overlay open, 1.7 s window after settling): **0 worker
+    timer ticks and 0 log polls** - the worker sleeps completely while paused;
+  - `features_flow` asserts both (ticks track frame deadlines, pause deltas 0).
+- Back guard: disabling the guard defers `history.back()` one tick and ignores
+  its own popstate, fixing a stale back request that could pause a game right
+  after closing the Home sheet; `touch_home`, `android_polish`, `stress`,
+  `features_flow` all pass.
+- Full desktop sweep: `run_tests.gd` **471 checks, 0 failed** (new checks for
+  rewind/latency/quick-resume config validation, per-game option precedence,
+  es_MX table completeness for all four cores, SaveBackup RTC entries,
+  LibraryBackup manifest/plan, resume file handling); `rtc_test` 6/6;
+  `flash_metric` 13/13; core smoke 4/4 (run_all); `pwa_smoke` 32/32;
+  `slice_gb` 26/26; `library_flow` 46/46; `touch_flow` 26/26;
+  `android_polish` 35/35; `error_flows` 16/16; `stress` 10/10;
+  `media_settings` 11/11; `settings_touch` 48/48; `flash_guard` 23/23;
+  `save_backup` 46/46; `responsive_flow` 80/80; `touch_home` 33/33;
+  `transport_flow` 27/27; `features_flow` 58/58; `library_portability` 40/40;
+  `core_matrix` 76/76 (fixtures present).
+
+### Real phone (moto g34 5G, Chrome 159, local build/web over adb reverse, landscape 817x327, dpr 1.75)
+
+`node tests/e2e/phone_battery.mjs` - **12/12 checks passed**:
+
+- Playback (default `sync` latency mode): `audio_mode=web_audio`,
+  `audio_pipeline_ms=250`, `video_delay_ms=230` (A/V sync preserved).
+- Playing / 3 s: 230 frames presented, 262 emulated frames, **442 worker
+  timer ticks** (~147/s, tied to frame deadlines), 9 log polls (~3/s).
+  Instantaneous Chrome CPU (two-sample `top -d 1`): ~150% total (renderer
+  `sandboxed_process0` 106%, `privileged_process0` 33%, browser 11%).
+- Paused via Android back key, 3 s window: **0 worker timer ticks, 0 log
+  polls, 0 frames presented**; Chrome CPU ~137% total (renderer 83%,
+  privileged 42%, browser 12%), battery 82% before/after (USB powered, short
+  run - battery percentage is not a drain measurement).
+- Resumed via back key / 2.5 s: 281 worker ticks and 139 frames -> the loop
+  wakes up cleanly after resume.
+- Quick resume on device: leaving the game through Menú -> Salir writes the
+  snapshot (`resume_files=1`); tapping the tile opens the resume sheet
+  (Continue button 761x52 CSS px, a real touch target); tapping Continue
+  starts the game with `ui.resume_loaded = true`.
+- Per-game/es_MX on device: live Core Options open with `scope=global` and a
+  rendered scope row (Global / Este juego), first label
+  "Colorización GB" under the default es_MX locale.
+- **Battery interpretation:** the emulation worker itself consumes zero
+  wakeups while paused (and ~7x fewer than the old 1 ms poll while playing).
+  Chrome's renderer process still shows high CPU while paused because Godot's
+  main loop keeps drawing the WebGL canvas and the pause overlay at display
+  rate (Player `needs_continuous_ui_redraw()` is true while a modal is open);
+  measured with CDP attached, which adds its own overhead. Redrawing modal
+  overlays on demand (UPDATE_ONCE on input/state change instead of
+  UPDATE_ALWAYS) is the remaining battery optimisation left for a future
+  follow-up; it was not changed here because the overlay widgets rely on
+  continuous repaint for focus/scroll feedback.

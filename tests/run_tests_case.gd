@@ -25,6 +25,9 @@ const CoreOptionsCache = preload("res://src/core/core_options_cache.gd")
 const TouchLayout = preload("res://src/ui/models/touch_layout.gd")
 const PlayerLayout = preload("res://src/ui/models/player_layout.gd")
 const TouchGamepad = preload("res://src/ui/components/touch_gamepad.gd")
+const LibraryBackup = preload("res://src/ui/models/library_backup.gd")
+const LibraryBackupService = preload("res://src/core/library_backup_service.gd")
+const CoreOptionsI18n = preload("res://src/core/core_options_i18n.gd")
 
 var failures: int = 0
 var checks: int = 0
@@ -46,6 +49,7 @@ func _ready() -> void:
 	_test_player_layout()
 	_test_state_store_paths()
 	_test_save_backup_and_flash()
+	_test_new_features()
 	_test_touch_layout()
 	_test_touch_gamepad()
 	_test_touch_gesture()
@@ -614,6 +618,202 @@ func _test_save_backup_and_flash() -> void:
 	_check(not bool(offline_export.get("ok", true)) and str(offline_export.get("error", "")) == "web_only", "SaveBackup export fails safely off-web")
 	var offline_pick: Dictionary = service.pick_import()
 	_check(not bool(offline_pick.get("ok", true)) and str(offline_pick.get("error", "")) == "web_only", "SaveBackup import picker fails safely off-web")
+
+
+func _test_new_features() -> void:
+	# ---- Config: rewind / quick resume / audio latency / per-game options ----
+	_check(Config.get_rewind_enabled() == true, "default rewind_enabled=true")
+	_check(Config.get_rewind_interval_frames() == 30, "default rewind interval 30 frames")
+	_check(Config.get_rewind_budget_mb() == 32 and Config.get_rewind_budget_bytes() == 32 * 1024 * 1024, "default rewind budget 32 MB")
+	_check(Config.get_quick_resume() == true, "default quick_resume=true")
+	_check(Config.get_audio_latency_mode() == "sync", "default audio latency mode sync")
+	_check(Config.set_rewind_interval_frames(15) and Config.get_rewind_interval_frames() == 15, "rewind interval 15 accepted")
+	_check(Config.set_rewind_interval_frames(45) and Config.get_rewind_interval_frames() == 30, "invalid rewind interval falls back to 30")
+	_check(Config.set_rewind_budget_mb(64) and Config.get_rewind_budget_mb() == 64, "rewind budget 64 MB accepted")
+	_check(Config.set_rewind_budget_mb(48) and Config.get_rewind_budget_mb() == 32, "invalid rewind budget falls back to 32")
+	_check(Config.set_rewind_enabled(false) and Config.get_rewind_enabled() == false, "rewind can be disabled")
+	_check(Config.set_quick_resume(false) and Config.get_quick_resume() == false, "quick resume can be disabled")
+	_check(Config.set_audio_latency_mode("low_latency") and Config.get_audio_latency_mode() == "low_latency", "low_latency mode stored")
+	_check(Config.set_audio_latency_mode("bogus") and Config.get_audio_latency_mode() == "sync", "invalid audio latency mode falls back to sync")
+	Config.set_rewind_interval_frames(15)
+	Config.reload()
+	_check(Config.get_rewind_enabled() == false and Config.get_rewind_interval_frames() == 15 and Config.get_rewind_budget_mb() == 32, "rewind settings round-trip through config.json")
+	_check(Config.get_quick_resume() == false and Config.get_audio_latency_mode() == "sync", "quick resume / latency round-trip")
+	Config.update({
+		"rewind_enabled": true, "rewind_interval_frames": 30, "rewind_budget_mb": 32,
+		"quick_resume": true, "audio_latency_mode": "sync",
+	})
+	# Per-game core options sanitization.
+	var game_id := "12".repeat(32)
+	var sanitized: Dictionary = Config.sanitize_game_core_options({
+		game_id: { "opt_a": "x", "opt_b": 5, "": "dropped" },
+		"not-a-hash": { "opt": "y" },
+		"zz".repeat(32): { "opt": "z" },
+	})
+	_check(sanitized.size() == 1 and sanitized.has(game_id), "game_core_options keeps only valid SHA-256 ids")
+	_check(str((sanitized[game_id] as Dictionary).get("opt_a", "")) == "x" and str((sanitized[game_id] as Dictionary).get("opt_b", "")) == "5", "game_core_options stringifies scalar values")
+	_check(not (sanitized[game_id] as Dictionary).has(""), "game_core_options drops empty keys")
+
+	# ---- Per-game option precedence -----------------------------------------
+	var core_key := "gambatte_libretro"
+	var defs := [{
+		"key": "opt_a", "label": "Opt A", "info": "info", "category_key": "", "category_label": "",
+		"default": "b", "values": [{ "value": "a", "label": "A" }, { "value": "b", "label": "B" }, { "value": "c", "label": "C" }],
+	}]
+	_check(CoreOptions.set_override(core_key, "opt_a", "a"), "global override stored")
+	_check(CoreOptions.set_game_override(game_id, "opt_a", "c"), "per-game override stored")
+	var values_game: Dictionary = CoreOptions.get_effective_values(core_key, defs, game_id)
+	_check(str(values_game.get("opt_a", "")) == "c", "per-game override wins over global override")
+	var values_global: Dictionary = CoreOptions.get_effective_values(core_key, defs)
+	_check(str(values_global.get("opt_a", "")) == "a", "without a game id the global override applies")
+	_check(CoreOptions.get_game_overrides(game_id).get("opt_a", "") == "c", "get_game_overrides returns the stored value")
+	_check(CoreOptions.clear_game_overrides(game_id), "clear_game_overrides succeeds")
+	_check(str(CoreOptions.get_effective_values(core_key, defs, game_id).get("opt_a", "")) == "a", "after clearing, global override applies again")
+	CoreOptions.clear_overrides(core_key)
+	_check(str(CoreOptions.get_effective_values(core_key, defs, game_id).get("opt_a", "")) == "b", "after clearing global, default applies")
+	_check(CoreOptions.game_id_from_rom_path("rom://" + game_id) == game_id, "game id extracted from rom:// path")
+	_check(CoreOptions.game_id_from_rom_path("/tmp/x.gb") == "", "non-library path yields no game id")
+	var fake_host := FakeOptionsHost.new()
+	CoreOptions.set_override(core_key, "opt_a", "a")
+	CoreOptions.set_game_override(game_id, "opt_a", "c")
+	CoreOptions.apply_overrides(fake_host, core_key, game_id)
+	_check(fake_host.options.get("opt_a") == "c", "apply_overrides sends the per-game value last")
+	CoreOptions.clear_overrides(core_key)
+	CoreOptions.clear_game_overrides(game_id)
+
+	# ---- es_MX core options translation table --------------------------------
+	var fixture_text := FileAccess.get_file_as_string("res://tests/fixtures/core_options_en.json")
+	var fixture: Variant = JSON.parse_string(fixture_text)
+	_check(fixture is Dictionary, "core option fixture loads")
+	if fixture is Dictionary:
+		var fixture_dict: Dictionary = fixture
+		var cores_checked := 0
+		var missing_labels := 0
+		var missing_infos := 0
+		var unchanged_labels := 0
+		var unchanged_infos := 0
+		var unchanged_categories := 0
+		for raw_core: Variant in fixture_dict:
+			var core_name := str(raw_core)
+			var english: Array = fixture_dict[raw_core]
+			var spanish: Array = CoreOptionsI18n.localize(core_name, english, "es_MX")
+			var english_copy: Array = CoreOptionsI18n.localize(core_name, english, "en")
+			if spanish.size() != english.size() or english_copy != english:
+				missing_labels += 1
+				continue
+			cores_checked += 1
+			for i in english.size():
+				var en_def: Dictionary = english[i]
+				var es_def: Dictionary = spanish[i]
+				if str(es_def.get("label", "")) == "":
+					missing_labels += 1
+				elif str(es_def.get("label", "")) == str(en_def.get("label", "")):
+					unchanged_labels += 1
+				var en_info := str(en_def.get("info", ""))
+				if not en_info.is_empty():
+					if str(es_def.get("info", "")) == "":
+						missing_infos += 1
+					elif str(es_def.get("info", "")) == en_info:
+						unchanged_infos += 1
+				var cat_key := str(en_def.get("category_key", ""))
+				if not cat_key.is_empty():
+					if not CoreOptionsI18n.CATEGORIES.has(cat_key):
+						unchanged_categories += 1
+					elif str(es_def.get("category_label", "")) != str(CoreOptionsI18n.CATEGORIES[cat_key]):
+						unchanged_categories += 1
+				if str(en_def.get("key", "")) != str(es_def.get("key", "")):
+					missing_labels += 1
+				if (es_def.get("values", []) as Array).size() != (en_def.get("values", []) as Array).size():
+					missing_labels += 1
+		_check(cores_checked == 4, "es_MX table localizes all four cores")
+		_check(missing_labels == 0, "every core option label is translated or kept (missing=%d)" % missing_labels)
+		_check(missing_infos == 0, "every non-empty core option info has an es_MX translation")
+		_check(unchanged_labels == 0, "no core option label is left in English (unchanged=%d)" % unchanged_labels)
+		_check(unchanged_infos == 0, "no core option info is left in English (unchanged=%d)" % unchanged_infos)
+		_check(unchanged_categories == 0, "category labels are translated (unchanged=%d)" % unchanged_categories)
+		var localized_one: Array = CoreOptionsI18n.localize("mgba_libretro", [{
+			"key": "mgba_gb_model", "label": "Game Boy Model (Restart)", "info": "x",
+			"category_key": "system", "category_label": "System", "default": "Autodetect",
+			"values": [{ "value": "Autodetect", "label": "Autodetect" }, { "value": "Game Boy", "label": "Game Boy" }],
+		}], "es_MX")
+		_check(localized_one.size() == 1 and str((localized_one[0] as Dictionary).get("label", "")) == "Modelo de Game Boy (reinicio)", "mgba label translated for the live panel")
+		_check(str((localized_one[0] as Dictionary).get("category_label", "")) == "Sistema", "category label translated")
+		var lv: Array = (localized_one[0] as Dictionary).get("values", [])
+		_check(str((lv[0] as Dictionary).get("label", "")) == "Autodetectar" and str((lv[1] as Dictionary).get("label", "")) == "Game Boy", "value labels translated, proper names kept")
+
+	# ---- SaveBackup RTC entries ---------------------------------------------
+	var rtc_id := "c".repeat(64)
+	var rtc_manifest := SaveBackup.build_manifest(1700000000, "1.0", [
+		{ "rom_id": rtc_id, "title": "Clock", "system": "Game Boy", "core": "gambatte_libretro", "save_size": 32768, "rtc_size": 8, "slots": [] },
+	])
+	_check(not rtc_manifest.is_empty(), "SaveBackup manifest accepts optional rtc_size")
+	var rtc_files: Array = SaveBackup.manifest_files(rtc_manifest)
+	_check(rtc_files.size() == 2 and str((rtc_files[1] as Dictionary).get("path", "")) == "saves/%s.rtc" % rtc_id, "SaveBackup manifest lists saves/<id>.rtc")
+	_check(str((rtc_files[1] as Dictionary).get("kind", "")) == "rtc", "RTC entry kind is rtc")
+	var rtc_local: Array = [{ "id": rtc_id, "title": "Clock", "system": "Game Boy", "path": "rom://" + rtc_id }]
+	var rtc_plan: Dictionary = SaveBackup.build_import_plan(rtc_manifest, rtc_local, {})
+	_check(int((rtc_plan.get("counts", {}) as Dictionary).get("new_rtcs", 0)) == 1, "RTC counts as a new rtc in the import plan")
+	var rtc_plan2: Dictionary = SaveBackup.build_import_plan(rtc_manifest, rtc_local, { rtc_id: { "rtc_exists": true, "save_exists": true, "slots": [] } })
+	_check(int((rtc_plan2.get("counts", {}) as Dictionary).get("replaced_rtcs", 0)) == 1, "existing RTC counts as replaced")
+	var old_manifest := SaveBackup.build_manifest(1700000000, "1.0", [
+		{ "rom_id": rtc_id, "title": "Clock", "system": "Game Boy", "core": "gambatte_libretro", "save_size": 32768, "slots": [] },
+	])
+	_check(int((old_manifest["games"] as Array)[0].get("rtc_size", -1)) == 0, "backups without rtc_size default to 0 (old manifests still load)")
+
+	# ---- Library backup model / service -------------------------------------
+	var lib_id_a := "d".repeat(64)
+	var lib_id_b := "e".repeat(64)
+	var lib_manifest: Dictionary = LibraryBackup.sanitize_manifest({
+		"format": "mimi-nano-library", "version": 1, "app": "Mimi Nano", "created": 100,
+		"games": [
+			{ "id": lib_id_a, "name": "Game A.gb", "title": "Game A", "ext": "gb", "size": 32768, "addedAt": 5 },
+			{ "id": lib_id_b, "name": "Game B.nes", "ext": "nes", "size": 40976 },
+		],
+	})
+	_check(not lib_manifest.is_empty() and (lib_manifest.get("games", []) as Array).size() == 2, "LibraryBackup manifest sanitizes valid games")
+	_check(int(lib_manifest.get("total_bytes", 0)) == 32768 + 40976, "LibraryBackup sums ROM bytes")
+	_check(str(((lib_manifest.get("games", []) as Array)[1] as Dictionary).get("title", "")) == "Game B", "LibraryBackup derives a title when missing")
+	_check(LibraryBackup.sanitize_manifest({ "format": "mimi-nano-library", "version": 1, "games": [] }).is_empty(), "LibraryBackup rejects empty libraries")
+	_check(LibraryBackup.sanitize_manifest({ "format": "mimi-nano-library", "version": 2, "games": [{ "id": lib_id_a, "name": "a.gb", "ext": "gb", "size": 1 }] }).is_empty(), "LibraryBackup rejects unknown versions")
+	_check(LibraryBackup.sanitize_manifest({ "format": "mimi-nano-library", "version": 1, "games": [{ "id": "bad", "name": "a.gb", "ext": "gb", "size": 1 }] }).is_empty(), "LibraryBackup rejects invalid ROM ids")
+	_check(LibraryBackup.sanitize_manifest({ "format": "mimi-nano-library", "version": 1, "games": [{ "id": lib_id_a, "name": "a.xyz", "ext": "xyz", "size": 1 }] }).is_empty(), "LibraryBackup rejects unsupported extensions")
+	_check(LibraryBackup.sanitize_manifest({ "format": "mimi-nano-library", "version": 1, "games": [{ "id": lib_id_a, "name": "a.gb", "ext": "gb", "size": LibraryBackup.MAX_ROM_BYTES + 1 }] }).is_empty(), "LibraryBackup rejects oversized ROMs")
+	_check(LibraryBackup.sanitize_manifest({ "format": "mimi-nano-library", "version": 1, "games": [{ "id": lib_id_a, "name": "a.gb", "ext": "gb", "size": 1 }, { "id": lib_id_a, "name": "b.gb", "ext": "gb", "size": 1 }] }).is_empty(), "LibraryBackup rejects duplicate ids")
+	var lib_plan: Dictionary = LibraryBackup.build_plan(lib_manifest, [{ "id": lib_id_a, "path": "rom://" + lib_id_a }])
+	var lib_counts: Dictionary = lib_plan.get("counts", {})
+	_check(int(lib_counts.get("new_games", 0)) == 1 and int(lib_counts.get("duplicate_games", 0)) == 1 and int(lib_counts.get("total_games", 0)) == 2, "LibraryBackup plan counts new vs already installed games")
+	_check(int(lib_counts.get("new_bytes", 0)) == 40976, "LibraryBackup plan tracks new bytes")
+	_check((lib_plan.get("new_ids", []) as Array) == [lib_id_b], "LibraryBackup plan lists new ids")
+	_check(LibraryBackup.rom_path(lib_id_a, "gb") == "roms/%s.gb" % lib_id_a, "LibraryBackup archive path is canonical")
+	_check(LibraryBackup.filename_for_datetime({ "year": 2026, "month": 12, "day": 31, "hour": 9, "minute": 7 }) == "MimiNano-Library-20261231-0907.zip", "LibraryBackup filename uses date/time")
+	var lib_service := LibraryBackupService.new()
+	var offline_lib: Dictionary = lib_service.start_export()
+	_check(not bool(offline_lib.get("ok", true)) and str(offline_lib.get("error", "")) == "web_only", "LibraryBackup export fails safely off-web")
+	var offline_pick_lib: Dictionary = lib_service.pick_import()
+	_check(not bool(offline_pick_lib.get("ok", true)) and str(offline_pick_lib.get("error", "")) == "web_only", "LibraryBackup picker fails safely off-web")
+
+	# ---- StateStore quick-resume files ---------------------------------------
+	var resume_store := StateStore.new("rom://" + "ef".repeat(32), "Game Boy", "Tetris")
+	_check(resume_store.resume_state_path().begins_with("user://states/") and resume_store.resume_state_path().ends_with(".resume.state"), "resume state lives under user://states with .resume.state suffix")
+	_check(resume_store.resume_meta_path() == resume_store.resume_state_path().replace(".resume.state", ".resume.json"), "resume meta path pairs with the state file")
+	_check(not resume_store.has_resume_state(), "no resume state before saving")
+	DirAccess.make_dir_recursive_absolute("user://states")
+	Storage.write_bytes_atomic(resume_store.resume_state_path(), PackedByteArray([1, 2, 3, 4]), false)
+	_check(not resume_store.has_resume_state(), "resume state without meta is ignored")
+	resume_store.write_resume_meta({ "time": 100, "playtime": 42, "title": "Tetris", "system": "Game Boy" })
+	_check(resume_store.has_resume_state(), "resume state + meta reported present")
+	_check(int(resume_store.load_resume_meta().get("playtime", 0)) == 42, "resume meta round-trips")
+	_check(resume_store.has_slot(0) == false, "resume files do not count as a gallery save slot")
+	resume_store.delete_resume_state()
+	_check(not resume_store.has_resume_state(), "delete_resume_state removes both files")
+
+
+class FakeOptionsHost:
+	extends RefCounted
+	var options: Dictionary = {}
+
+	func set_core_option(key: String, value: String) -> void:
+		options[key] = value
 
 
 func _test_touch_layout() -> void:

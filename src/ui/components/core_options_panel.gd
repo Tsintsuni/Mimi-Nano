@@ -21,7 +21,10 @@ var _live_host: WebHost
 var _core_key := ""
 var _core_path := ""
 var _core_display := ""
+var _game_id := ""
+var _scope := "global"
 var _definitions: Array = []
+var _localized_definitions: Array = []
 var _values: Dictionary = {}
 var _category_key := "__all__"
 var _rows: Array = []
@@ -30,6 +33,7 @@ var _panel: PanelContainer
 var _column: VBoxContainer
 var _title_label: Label
 var _core_label: Label
+var _scope_row: ChoiceRow
 var _category_row: Button
 var _scroll: ScrollContainer
 var _list: VBoxContainer
@@ -94,6 +98,15 @@ func _build() -> void:
 	_core_label.add_theme_font_size_override("font_size", MimiThemeFactory.SMALL_FONT_SIZE)
 	_core_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header.add_child(_core_label)
+
+	# Per-game scope (only shown for the live in-game panel with a ROM id):
+	# edits apply to the whole core or only to the running game.
+	_scope_row = ChoiceRow.new()
+	_scope_row.custom_minimum_size = Vector2(0, 52)
+	_scope_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scope_row.selection_changed.connect(_on_scope_changed)
+	_scope_row.visible = false
+	_column.add_child(_scope_row)
 
 	_category_row = ChoiceRow.new()
 	_category_row.custom_minimum_size = Vector2(0, 52)
@@ -214,31 +227,23 @@ func _make_button() -> Button:
 	return button
 
 
-func open_live(host: WebHost, core_key: String, core_display: String, core_path: String, return_focus: Control = null) -> void:
+func open_live(host: WebHost, core_key: String, core_display: String, core_path: String, return_focus: Control = null, game_id: String = "") -> void:
 	_live_host = host
 	_core_key = core_key
 	_core_path = core_path
 	_core_display = core_display
+	_game_id = game_id
+	_scope = "global"
 	_definitions = []
-	var host_values := {}
 	if host != null:
 		_definitions = host.get_core_option_definitions().duplicate(true)
-		host_values = host.get_core_options()
 	if _definitions.is_empty():
 		_definitions = CoreOptions.get_cached_definitions(core_key)
-	var effective := CoreOptions.get_effective_values(core_path, _definitions)
-	_values = {}
-	for raw_definition: Variant in _definitions:
-		if not raw_definition is Dictionary:
-			continue
-		var definition: Dictionary = raw_definition
-		var key := str(definition.get("key", ""))
-		if key.is_empty():
-			continue
-		var value := str(effective.get(key, definition.get("default", "")))
-		if host_values.has(key):
-			value = str(host_values[key])
-		_values[key] = value
+	_localized_definitions = CoreOptions.localize_definitions(core_key, _definitions)
+	# The panel opens in "global" scope: show the stored/global effective
+	# values, not the running core's per-game override (switching the scope
+	# row to "game" overlays the live host values and per-game overrides).
+	_values = _compute_values()
 	_open_internal(return_focus)
 
 
@@ -247,9 +252,33 @@ func open_static(core_key: String, core_display: String, core_path: String, defi
 	_core_key = core_key
 	_core_path = core_path
 	_core_display = core_display
+	_game_id = ""
+	_scope = "global"
 	_definitions = definitions.duplicate(true)
+	_localized_definitions = CoreOptions.localize_definitions(core_key, _definitions)
 	_values = CoreOptions.get_effective_values(core_path, _definitions)
 	_open_internal(return_focus)
+
+
+## Effective values for the current edit scope. "Global" ignores per-game
+## overrides so the user can review/edit the shared core defaults; "game"
+## includes the running game's overrides (game > global > default).
+func _compute_values(host_values: Dictionary = {}) -> Dictionary:
+	var effective := CoreOptions.get_effective_values(_core_path, _definitions, _game_id if _scope == "game" else "")
+	var values := {}
+	for raw_definition: Variant in _definitions:
+		if not raw_definition is Dictionary:
+			continue
+		var definition: Dictionary = raw_definition
+		var key := str(definition.get("key", ""))
+		if key.is_empty():
+			continue
+		var value := str(effective.get(key, definition.get("default", "")))
+		# Live host overrides reflect what the running core actually uses.
+		if not host_values.is_empty() and host_values.has(key):
+			value = str(host_values[key])
+		values[key] = value
+	return values
 
 
 func _open_internal(return_focus: Control) -> void:
@@ -258,6 +287,12 @@ func _open_internal(return_focus: Control) -> void:
 		_return_focus = get_viewport().gui_get_focus_owner()
 	_category_key = "__all__"
 	visible = true
+	_scope_row.visible = _live_host != null and not _game_id.is_empty()
+	if _scope_row.visible:
+		_scope_row.configure("core_options.scope", [
+			{ "value": "global", "text_key": "core_options.scope_global" },
+			{ "value": "game", "text_key": "core_options.scope_game" },
+		], _scope)
 	_apply_layout()
 	_refresh_texts()
 	_build_categories()
@@ -269,6 +304,8 @@ func close() -> void:
 		return
 	visible = false
 	_live_host = null
+	_game_id = ""
+	_scope = "global"
 	var target := _return_focus
 	_return_focus = null
 	if _can_focus(target):
@@ -298,7 +335,7 @@ func _refresh_texts() -> void:
 func _build_categories() -> void:
 	var options: Array = [{ "value": "__all__", "text": Locale.t("core_options.all_categories") }]
 	var seen := { "__all__": true }
-	for raw_definition: Variant in _definitions:
+	for raw_definition: Variant in _localized_definitions:
 		if not raw_definition is Dictionary:
 			continue
 		var definition: Dictionary = raw_definition
@@ -334,7 +371,7 @@ func _refresh_rows(focus_first: bool) -> void:
 		child.queue_free()
 	_rows.clear()
 	var first_definition: Dictionary = {}
-	for raw_definition: Variant in _definitions:
+	for raw_definition: Variant in _localized_definitions:
 		if not raw_definition is Dictionary:
 			continue
 		var definition: Dictionary = raw_definition
@@ -381,17 +418,38 @@ func _on_category_changed(value: Variant) -> void:
 	_category_row.grab_focus()
 
 
+func _on_scope_changed(value: Variant) -> void:
+	_scope = str(value)
+	if _scope != "game":
+		_scope = "global"
+	var host_values := {}
+	if _live_host != null and _scope == "game":
+		host_values = _live_host.get_core_options()
+	_values = _compute_values(host_values if _scope == "game" else {})
+	for row: Variant in _rows:
+		if row is OptionRow:
+			var option_row := row as OptionRow
+			option_row.set_value(str(_values.get(option_row.option_key, "")))
+	_scope_row.grab_focus()
+
+
 func _on_value_changed(option_key: String, value: String) -> void:
 	_values[option_key] = value
-	CoreOptions.set_override(_core_key, option_key, value)
+	if _scope == "game" and not _game_id.is_empty():
+		CoreOptions.set_game_override(_game_id, option_key, value)
+	else:
+		CoreOptions.set_override(_core_key, option_key, value)
 	if _live_host != null:
 		_live_host.set_core_option(option_key, value)
 		_live_host.notify_options_changed()
 
 
 func _on_reset_pressed() -> void:
-	CoreOptions.clear_overrides(_core_key)
-	var fallback := CoreOptions.get_effective_values(_core_path, _definitions)
+	if _scope == "game" and not _game_id.is_empty():
+		CoreOptions.clear_game_overrides(_game_id)
+	else:
+		CoreOptions.clear_overrides(_core_key)
+	var fallback := CoreOptions.get_effective_values(_core_path, _definitions, _game_id if _scope == "game" else "")
 	for raw_definition: Variant in _definitions:
 		if not raw_definition is Dictionary:
 			continue
@@ -415,6 +473,7 @@ func _on_reset_pressed() -> void:
 func _on_locale_changed() -> void:
 	if not visible:
 		return
+	_localized_definitions = CoreOptions.localize_definitions(_core_key if not _core_key.is_empty() else _core_path, _definitions)
 	_refresh_texts()
 	_build_categories()
 	_refresh_rows(false)
@@ -436,7 +495,11 @@ func get_ui_state() -> Dictionary:
 		"core_path": _core_path,
 		"core_display": _core_display,
 		"definitions": _definitions,
+		"localized_definitions": _localized_definitions,
 		"values": _values,
+		"scope": _scope,
+		"scope_row": _scope_row,
+		"game_id": _game_id,
 		"category_key": _category_key,
 		"rows": _rows,
 		"title_label": _title_label,

@@ -133,8 +133,11 @@ Run sequentially (suites share `user://`, ports or `build/`).
 & "E:\Godot\Godot_v4.8-stable_win64_console.exe" --headless --path . -s tests/run_tests.gd
 
 # Node core smoke tests (all four; --require-all fails on missing ROMs)
-node tests/web/node/make_gb_rom.mjs          # writes build/test_roms/synthetic_gb.gb (+ _sram.gb)
+node tests/web/node/make_gb_rom.mjs          # writes build/test_roms/synthetic_gb.gb (+ _sram.gb, _rtc.gb)
 node tests/web/node/run_all.mjs --require-all
+node tests/web/node/rtc_test.mjs             # RTC region accessors (Gambatte 8 B, mGBA 48 B)
+node tests/web/node/dump_core_options.mjs    # refresh tests/fixtures/core_options_en.json
+python scripts/gen_core_options_i18n.py      # regenerate src/core/core_options_i18n.gd (es_MX table)
 
 # Browser E2E on desktop Edge (needs build/web + build/test_roms)
 node tests/e2e/pwa_smoke.mjs
@@ -148,6 +151,8 @@ node tests/e2e/media_settings.mjs
 node tests/e2e/responsive_flow.mjs          # portrait/landscape responsive UI
 node tests/e2e/touch_home.mjs                # Android-style Home gestures/sheet/es_MX
 node tests/e2e/transport_flow.mjs            # hold FF/rewind + audio/video sync
+node tests/e2e/features_flow.mjs             # RTC, quick resume, latency, per-game options, battery counters
+node tests/e2e/library_portability.mjs       # library export/import ZIP
 node tests/e2e/core_matrix.mjs --require-all
 node tests/e2e/captures.mjs                 # writes build/screenshots/captures/*.png
 ```
@@ -161,6 +166,7 @@ node tests/e2e/phone_matrix.mjs              # fixtures, 30 s perf, full touch f
 node tests/e2e/phone_responsive.mjs          # portrait/landscape, rotation, keyboard
 node tests/e2e/phone_shader.mjs              # set MIMI_PHONE_ORIENTATION=portrait|landscape
 node tests/e2e/phone_controls.mjs            # Android Home + audio sync + transport hold
+node tests/e2e/phone_battery.mjs             # worker wakeups playing vs paused (wipes localhost:8060 data)
 $env:MIMI_PHONE_URL = "https://tsintsuni.github.io/Mimi-Nano"  # Pages origin
 node tests/e2e/phone_import_roms.mjs [--fresh]   # D:\ROM -> DocumentsUI picker
 node tests/e2e/phone_roms.mjs                # boot all 103 imported titles

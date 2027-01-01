@@ -488,6 +488,10 @@ func delete_game(id: String) -> bool:
 			continue
 		kept_favorites.append(entry)
 	Config.update({"recent_games": kept_recent, "favorite_games": kept_favorites})
+	var game_options: Dictionary = Config.get_game_core_options()
+	if game_options.has(id):
+		game_options.erase(id)
+		Config.set_game_core_options(game_options)
 	if _bridge.is_available():
 		Config.flush_web_fs()
 		refresh_if_needed()

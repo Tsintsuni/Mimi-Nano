@@ -97,6 +97,17 @@ var _stick_scratch: Array[Dictionary] = []
 var _active_ports: Dictionary = {}
 var _next_ports: Dictionary = {}
 var _rewind_poll_counter := 0
+
+## Quick resume: App sets this before the node enters the tree. true = load
+## the last auto-snapshot after startup; false = always start a new session.
+var resume_on_load: bool = true
+var _resume_load_pending := false
+var _resume_loaded_from_snapshot := false
+var _resume_capture_pending := false
+var _resume_capture_path := ""
+var _resume_capture_then_exit := false
+var _resume_capture_deadline_ms := 0
+var _exit_in_progress := false
 var _recent_recorded := false
 var _recent_pending := false
 var _recent_delay_frames := 0
@@ -237,6 +248,7 @@ func _ready() -> void:
 	var err: int = _bridge.start_session(core_path, rom_path, display, audio_player, {})
 	host = _bridge.host
 	_host_started = true
+	_resume_load_pending = resume_on_load and Config.get_quick_resume() and _state_store.has_resume_state()
 	if err != OK:
 		_dismiss_launch()
 		_show_error("player.start_failed", [err], "")
@@ -289,6 +301,9 @@ func _process(delta: float) -> void:
 	_bridge.poll(delta)
 	if host == null or _bridge == null or not _bridge.has_session():
 		return
+	if host.is_running():
+		_maybe_load_quick_resume()
+		_update_quick_resume_capture()
 	if not _recent_recorded and host.is_running() and not system_name.is_empty():
 		if int(host.get_startup_status().get("state", 0)) == 1:
 			if not _recent_pending:
@@ -517,6 +532,75 @@ func on_app_hidden() -> void:
 			# A subpanel (gallery/shaders/options) is already open and paused.
 			pass
 		_hidden_auto_paused = true
+	# Android may kill the backgrounded tab without warning: refresh the
+	# quick-resume snapshot right away so returning to the app can continue.
+	_start_quick_resume_capture(false)
+
+
+## Loads the quick-resume snapshot once the session is running. Failures are
+## ignored (the game simply starts fresh).
+func _maybe_load_quick_resume() -> void:
+	if not _resume_load_pending:
+		return
+	_resume_load_pending = false
+	if not Config.get_quick_resume() or not _supports_states():
+		return
+	if not _state_store.has_resume_state():
+		return
+	var err: int = host.load_state(_state_store.resume_state_path())
+	if err != OK:
+		return
+	_resume_loaded_from_snapshot = true
+	if _rewind_panel != null:
+		_rewind_panel.clear_timeline()
+	_reset_flash_guard()
+
+
+## Starts writing the current session state to the quick-resume slot.
+## Returns true when a capture is in flight.
+func _start_quick_resume_capture(then_exit: bool) -> bool:
+	if not Config.get_quick_resume() or host == null or not _bridge.has_session():
+		return false
+	if not host.is_running() or not _supports_states():
+		return false
+	if _resume_capture_pending:
+		return false
+	var path: String = _state_store.resume_state_path()
+	var err: int = host.save_state(path)
+	if err != OK:
+		return false
+	_resume_capture_path = path
+	_resume_capture_pending = true
+	_resume_capture_then_exit = then_exit
+	_resume_capture_deadline_ms = Time.get_ticks_msec() + 800
+	return true
+
+
+func _update_quick_resume_capture() -> void:
+	if not _resume_capture_pending:
+		return
+	if host != null and host.has_pending_state_ops():
+		# get_status() polls pending state results (the worker reply is
+		# drained here even while paused during exit).
+		host.get_status()
+	if host != null and host.has_pending_state_ops() and Time.get_ticks_msec() < _resume_capture_deadline_ms:
+		return
+	_resume_capture_pending = false
+	var path := _resume_capture_path
+	_resume_capture_path = ""
+	var ok := FileAccess.file_exists(path) and FileAccess.get_size(path) > 0
+	if ok:
+		_state_store.write_resume_meta({
+			"time": int(Time.get_unix_time_from_system()),
+			"playtime": _get_playtime(),
+			"title": _stem,
+			"system": system_name,
+		})
+	else:
+		_state_store.delete_resume_state()
+	if _resume_capture_then_exit or _exit_in_progress:
+		_resume_capture_then_exit = false
+		_exit_to_library_now()
 
 
 func _exit_tree() -> void:
@@ -961,7 +1045,7 @@ func _open_core_settings_panel() -> void:
 	_pause_menu.hide_menu()
 	var info: Dictionary = Library.get_core_info_by_system(system_name)
 	var core_display := str(info.get("name", core_path.get_file().get_basename()))
-	_core_options_panel.open_live(host, CoreOptions.core_identifier(core_path), core_display, core_path, _pause_menu)
+	_core_options_panel.open_live(host, CoreOptions.core_identifier(core_path), core_display, core_path, _pause_menu, CoreOptions.game_id_from_rom_path(rom_path))
 	_update_touch_gamepad()
 
 
@@ -1070,7 +1154,30 @@ func _do_reset_game() -> void:
 		_pause_menu.open()
 
 
+## Leave the player screen. When quick resume is enabled and a session is
+## running, first snapshot the state (bounded ~0.8 s) so the next launch can
+## continue, then tear the session down in _exit_to_library_now().
 func exit_to_library() -> void:
+	if _exit_in_progress:
+		return
+	_exit_in_progress = true
+	if _start_quick_resume_capture(true):
+		# Wait for the capture (video/input keep polling); _update_quick_resume_capture
+		# calls _exit_to_library_now() when the snapshot is written or times out.
+		_touch_gamepad_reset_soft()
+		return
+	_exit_to_library_now()
+
+
+func _touch_gamepad_reset_soft() -> void:
+	if _touch_gamepad != null:
+		_touch_gamepad.reset_state()
+
+
+func _exit_to_library_now() -> void:
+	_resume_capture_pending = false
+	_resume_capture_path = ""
+	_resume_capture_then_exit = false
 	_dismiss_launch()
 	_clear_game_video()
 	_cancel_touch_transport()
@@ -1095,6 +1202,7 @@ func exit_to_library() -> void:
 	if display != null and is_instance_valid(display):
 		display.texture = null
 	_surface_texture = null
+	_exit_in_progress = false
 	exit_requested.emit()
 
 
@@ -1142,6 +1250,11 @@ func _on_config_changed(key: String) -> void:
 		_apply_player_body_fonts()
 	elif key == "flash_guard" or key == "shader_default" or key == "shader_profiles":
 		_apply_effects_config()
+	elif key == "rewind_enabled" or key == "rewind_interval_frames" or key == "rewind_budget_mb":
+		if host != null:
+			host.set_rewind_enabled(Config.get_rewind_enabled())
+			host.set_rewind_interval_frames(Config.get_rewind_interval_frames())
+			host.set_rewind_budget_bytes(Config.get_rewind_budget_bytes())
 
 
 func _apply_player_body_fonts() -> void:
@@ -1410,12 +1523,22 @@ func get_debug_summary() -> Dictionary:
 					"confirm": _control_rect(gcu.get("confirm_button", null)),
 					"cancel": _control_rect(gcu.get("cancel_button", null)),
 				}
+	var core_options_scope := ""
+	var core_options_scope_rect := {}
+	var core_options_values := {}
+	var core_options_first_label := ""
 	if _core_options_panel != null and _core_options_panel.visible:
 		var cst: Dictionary = _core_options_panel.call("get_ui_state")
 		core_options_buttons = _rect_list(
 			[cst.get("reset_button", null), cst.get("close_button", null)],
 			["reset", "close"]
 		)
+		core_options_scope = str(cst.get("scope", ""))
+		core_options_values = (cst.get("values", {}) as Dictionary).duplicate(true)
+		core_options_scope_rect = _control_rect(cst.get("scope_row", null))
+		var localized_defs: Array = cst.get("localized_definitions", [])
+		if not localized_defs.is_empty() and localized_defs[0] is Dictionary:
+			core_options_first_label = str((localized_defs[0] as Dictionary).get("label", ""))
 	if _rewind_panel != null:
 		var rst: Dictionary = _rewind_panel.call("get_ui_state")
 		rewind_buttons = _rect_list(
@@ -1436,6 +1559,14 @@ func get_debug_summary() -> Dictionary:
 		"rewind_buttons": rewind_buttons,
 		"shader_buttons": shader_buttons,
 		"core_options_buttons": core_options_buttons,
+		"core_options_scope": core_options_scope,
+		"core_options_scope_rect": core_options_scope_rect,
+		"core_options_values": core_options_values,
+		"core_options_first_label": core_options_first_label,
+		"resume_loaded": _resume_loaded_from_snapshot,
+		"resume_capture_pending": _resume_capture_pending,
+		"resume_load_pending": _resume_load_pending,
+		"resume_available": _state_store != null and _state_store.has_resume_state(),
 		"confirm_modal": confirm_info,
 		"error_visible": _start_error != null and _start_error.visible,
 		"error_key": _error_key,

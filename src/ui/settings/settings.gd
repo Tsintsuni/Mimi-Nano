@@ -21,6 +21,7 @@ const ShaderPanel = preload("res://src/ui/components/shader_panel.gd")
 const TouchScroll = preload("res://src/ui/components/touch_scroll.gd")
 const WebBridge = preload("res://src/web/web_bridge.gd")
 const SaveBackupService = preload("res://src/core/save_backup_service.gd")
+const LibraryBackupService = preload("res://src/core/library_backup_service.gd")
 const TextFit = preload("res://src/ui/models/text_fit.gd")
 
 const ROW_HEIGHT := 56.0
@@ -41,6 +42,15 @@ var _backup_import_started_ms := 0
 var _backup_import_plan: Dictionary = {}
 var _backup_last_export: Dictionary = {}
 var _backup_last_import: Dictionary = {}
+var _library_service: RefCounted
+var _library_export_pending := false
+var _library_export_started_ms := 0
+var _library_last_export: Dictionary = {}
+var _library_import_pending := false
+var _library_import_started_ms := 0
+var _library_import_plan: Dictionary = {}
+var _library_commit_pending := false
+var _library_last_import: Dictionary = {}
 var _rows_by_id: Dictionary = {}
 var _row_order: Array[String] = []
 var _title: Label
@@ -79,6 +89,7 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_bridge = WebBridge.new()
 	_backup_service = SaveBackupService.new(_bridge)
+	_library_service = LibraryBackupService.new(_bridge)
 	_build()
 	_refresh_texts()
 	_refresh_values()
@@ -127,12 +138,19 @@ func _build() -> void:
 	_add_choice("touch_scale", "settings.touch_scale", "settings.touch_scale_help")
 	_add_choice("touch_haptics", "settings.touch_haptics", "settings.touch_haptics_help")
 	_add_choice("flash_guard", "settings.flash_guard", "settings.flash_guard_help")
+	_add_choice("audio_latency", "settings.audio_latency", "settings.audio_latency_help")
+	_add_choice("quick_resume", "settings.quick_resume", "settings.quick_resume_help")
+	_add_choice("rewind_enabled", "settings.rewind", "settings.rewind_help")
+	_add_choice("rewind_interval", "settings.rewind_interval", "settings.rewind_interval_help")
+	_add_choice("rewind_memory", "settings.rewind_memory", "settings.rewind_memory_help")
 	# Action rows
 	_add_button("core_options", "settings.core_options", "settings.core_options_help", Callable(self, "_on_core_options_pressed"))
 	_add_button("controller_mapping", "settings.controller_mapping", "settings.controller_mapping_help", Callable(self, "_on_controller_pressed"))
 	_add_button("shaders", "settings.shaders", "settings.shaders_help", Callable(self, "_on_shaders_pressed"))
 	_add_button("add_games", "home.add_games", "settings.add_games_help", Callable(self, "_on_add_games_pressed"))
 	_add_button("manage_games", "settings.manage_games", "settings.manage_games_help", Callable(self, "_on_manage_games_pressed"))
+	_add_button("export_library", "settings.export_library", "settings.export_library_help", Callable(self, "_on_export_library_pressed"))
+	_add_button("import_library", "settings.import_library", "settings.import_library_help", Callable(self, "_on_import_library_pressed"))
 	_add_button("export_saves", "settings.export_saves", "settings.export_saves_help", Callable(self, "_on_export_saves_pressed"))
 	_add_button("import_saves", "settings.import_saves", "settings.import_saves_help", Callable(self, "_on_import_saves_pressed"))
 	_add_button("install", "settings.install_app", "settings.install_app_help", Callable(self, "_on_install_pressed"))
@@ -365,6 +383,8 @@ func _refresh_texts() -> void:
 			"shaders": button.text = Locale.t("settings.shaders")
 			"add_games": button.text = Locale.t("home.add_games")
 			"manage_games": button.text = Locale.t("settings.manage_games")
+			"export_library": button.text = Locale.t("settings.export_library")
+			"import_library": button.text = Locale.t("settings.import_library")
 			"export_saves": button.text = Locale.t("settings.export_saves")
 			"import_saves": button.text = Locale.t("settings.import_saves")
 			"install": button.text = Locale.t("settings.install_app") if not (_bridge.is_available() and _bridge.is_standalone()) else Locale.t("settings.installed")
@@ -429,6 +449,26 @@ func _refresh_values() -> void:
 		{ "value": "standard", "text": Locale.t("shader.guard_standard") },
 		{ "value": "strong", "text": Locale.t("shader.guard_strong") },
 	], Config.get_flash_guard_mode())
+	var latency_row: ChoiceRow = _rows_by_id["audio_latency"]
+	latency_row.configure("settings.audio_latency", [
+		{ "value": "sync", "text": Locale.t("settings.audio_latency_sync") },
+		{ "value": "balanced", "text": Locale.t("settings.audio_latency_balanced") },
+		{ "value": "low_latency", "text": Locale.t("settings.audio_latency_low") },
+	], Config.get_audio_latency_mode())
+	var resume_row: ChoiceRow = _rows_by_id["quick_resume"]
+	resume_row.configure("settings.quick_resume", _on_off_options(), Config.get_quick_resume())
+	var rewind_row: ChoiceRow = _rows_by_id["rewind_enabled"]
+	rewind_row.configure("settings.rewind", _on_off_options(), Config.get_rewind_enabled())
+	var interval_row: ChoiceRow = _rows_by_id["rewind_interval"]
+	var interval_options: Array = []
+	for frames: int in Config.REWIND_INTERVALS:
+		interval_options.append({ "value": frames, "text": Locale.t("settings.rewind_interval_v", [frames]) })
+	interval_row.configure("settings.rewind_interval", interval_options, Config.get_rewind_interval_frames())
+	var memory_row: ChoiceRow = _rows_by_id["rewind_memory"]
+	var memory_options: Array = []
+	for megabytes: int in Config.REWIND_BUDGETS_MB:
+		memory_options.append({ "value": megabytes, "text": Locale.t("settings.rewind_memory_v", [megabytes]) })
+	memory_row.configure("settings.rewind_memory", memory_options, Config.get_rewind_budget_mb())
 
 
 func _on_off_options() -> Array:
@@ -458,11 +498,26 @@ func _on_choice_changed(value: Variant, id: String) -> void:
 			Config.set_touch_haptics(bool(value))
 		"flash_guard":
 			Config.set_flash_guard_mode(str(value))
+		"audio_latency":
+			Config.set_audio_latency_mode(str(value))
+		"quick_resume":
+			Config.set_quick_resume(bool(value))
+		"rewind_enabled":
+			Config.set_rewind_enabled(bool(value))
+		"rewind_interval":
+			Config.set_rewind_interval_frames(int(value))
+		"rewind_memory":
+			Config.set_rewind_budget_mb(int(value))
 	Sfx.play("toggle")
 
 
 func _on_config_changed(key: String) -> void:
-	if key in ["locale", "aspect_mode", "ui_sound", "ui_effects", "touch_controls", "touch_opacity", "touch_scale", "touch_haptics", "flash_guard"]:
+	if key in [
+		"locale", "aspect_mode", "ui_sound", "ui_effects", "touch_controls",
+		"touch_opacity", "touch_scale", "touch_haptics", "flash_guard",
+		"audio_latency_mode", "quick_resume", "rewind_enabled",
+		"rewind_interval_frames", "rewind_budget_mb",
+	]:
 		_refresh_values()
 
 
@@ -777,6 +832,156 @@ func _apply_backup_import() -> void:
 	request_ui_redraw()
 
 
+# ---- library export / import ----------------------------------------------
+
+func _on_export_library_pressed() -> void:
+	if _library_service == null or _library_export_pending:
+		return
+	var result: Dictionary = _library_service.start_export()
+	if not bool(result.get("ok", false)):
+		_library_last_export = result
+		var err := str(result.get("error", "export_failed"))
+		if err == "empty_library":
+			_set_status("settings.library_export_none", [], 4200)
+		else:
+			_set_status("settings.library_export_failed", [], 4200)
+		Sfx.play("error")
+	else:
+		_library_export_pending = true
+		_library_export_started_ms = Time.get_ticks_msec()
+		_set_status("settings.library_export_busy", [], 60000)
+	request_ui_redraw()
+
+
+func _poll_library_export() -> void:
+	if _library_service == null:
+		_library_export_pending = false
+		return
+	var status: Dictionary = _library_service.poll_export()
+	if not bool(status.get("ready", false)):
+		if Time.get_ticks_msec() - _library_export_started_ms > 180000:
+			_library_export_pending = false
+			_set_status("settings.library_export_failed", [], 4200)
+		return
+	_library_export_pending = false
+	_library_last_export = status
+	if bool(status.get("ok", false)):
+		_set_status("settings.library_export_done", [int(status.get("games", 0))], 4200)
+		Sfx.play("save")
+	else:
+		var err := str(status.get("error", "export_failed"))
+		if err == "empty_library":
+			_set_status("settings.library_export_none", [], 4200)
+		elif err == "too_large":
+			_set_status("settings.library_export_large", [], 4200)
+		else:
+			_set_status("settings.library_export_failed", [], 4200)
+		Sfx.play("error")
+	request_ui_redraw()
+
+
+func _on_import_library_pressed() -> void:
+	if _library_service == null or _library_import_pending or _library_commit_pending:
+		return
+	if _confirm != null and _confirm.visible:
+		return
+	var result: Dictionary = _library_service.pick_import()
+	if not bool(result.get("ok", false)):
+		_set_status("settings.library_import_invalid", [], 4200)
+		Sfx.play("error")
+		return
+	_library_import_pending = true
+	_library_import_started_ms = Time.get_ticks_msec()
+	_library_import_plan = {}
+	_set_status("settings.library_import_choose", [], 120000)
+	request_ui_redraw()
+
+
+func _poll_library_import() -> void:
+	if _library_service == null:
+		_library_import_pending = false
+		return
+	var status: Dictionary = _library_service.poll_import()
+	if not bool(status.get("ready", false)):
+		if Time.get_ticks_msec() - _library_import_started_ms > 120000:
+			_library_import_pending = false
+			_library_service.discard_import()
+			_set_status("settings.library_import_invalid", [], 4200)
+		return
+	_library_import_pending = false
+	if not bool(status.get("ok", false)):
+		_library_service.discard_import()
+		var err := str(status.get("error", ""))
+		if err == "cancelled":
+			_set_status("settings.library_import_cancelled", [], 3600)
+		else:
+			_set_status("settings.library_import_invalid", [], 4200)
+			Sfx.play("error")
+		request_ui_redraw()
+		return
+	var manifest: Dictionary = status.get("manifest", {})
+	if manifest.is_empty():
+		_library_service.discard_import()
+		_set_status("settings.library_import_invalid", [], 4200)
+		Sfx.play("error")
+		return
+	var plan: Dictionary = _library_service.build_plan(manifest, Library.get_all_games())
+	var counts: Dictionary = plan.get("counts", {})
+	if int(counts.get("new_games", 0)) == 0:
+		_library_service.discard_import()
+		_set_status("settings.library_import_duplicates", [], 4500)
+		Sfx.play("error")
+		request_ui_redraw()
+		return
+	_library_import_plan = plan
+	var new_mb := float(int(counts.get("new_bytes", 0))) / (1024.0 * 1024.0)
+	var body := Locale.t("confirm.library_import_body", [
+		int(counts.get("new_games", 0)), "%.1f" % new_mb, int(counts.get("duplicate_games", 0)),
+	])
+	var return_focus: Control = _controls.get("import_library", null)
+	_pending_confirm = Callable(self, "_apply_library_import")
+	_confirm.ask(Locale.t("confirm.library_import_title"), body, Locale.t("confirm.library_import_confirm"), return_focus)
+	_confirm.get_cancel_button().grab_focus()
+	request_ui_redraw()
+
+
+func _apply_library_import() -> void:
+	if _library_import_plan.is_empty() or _library_service == null:
+		return
+	var result: Dictionary = _library_service.start_commit()
+	if not bool(result.get("ok", false)):
+		_library_service.discard_import()
+		_library_import_plan = {}
+		_set_status("settings.library_import_failed", [], 4500)
+		Sfx.play("error")
+		return
+	_library_commit_pending = true
+	_set_status("settings.library_import_busy", [], 120000)
+	request_ui_redraw()
+
+
+func _poll_library_commit() -> void:
+	if _library_service == null:
+		_library_commit_pending = false
+		return
+	var commit: Dictionary = _library_service.poll_commit()
+	if not bool(commit.get("done", false)):
+		return
+	_library_commit_pending = false
+	_library_import_plan = {}
+	_library_last_import = commit
+	_library_service.discard_import()
+	if bool(commit.get("ok", false)):
+		Library.refresh()
+		_set_status("settings.library_import_done", [int(commit.get("added", 0))], 4800)
+		Sfx.play("load")
+	else:
+		_set_status("settings.library_import_failed", [], 4500)
+		Sfx.play("error")
+	_focus_control("import_library")
+	request_ui_redraw()
+
+
 func _focus_control(id: String) -> void:
 	var node: Control = _controls.get(id, null)
 	if node != null and is_instance_valid(node) and node.is_visible_in_tree():
@@ -925,6 +1130,14 @@ func _on_confirm_cancelled() -> void:
 		_focus_control("import_saves")
 		request_ui_redraw()
 		return
+	if not _library_import_plan.is_empty():
+		_library_import_plan = {}
+		if _library_service != null:
+			_library_service.discard_import()
+		_set_status("settings.library_import_cancelled", [], 3600)
+		_focus_control("import_library")
+		request_ui_redraw()
+		return
 	if _manage_overlay != null and _manage_overlay.visible:
 		_focus_manage(0)
 
@@ -967,6 +1180,12 @@ func _process(_delta: float) -> void:
 		_refresh_help()
 	if _backup_import_pending:
 		_poll_backup_import()
+	if _library_export_pending:
+		_poll_library_export()
+	if _library_import_pending:
+		_poll_library_import()
+	if _library_commit_pending:
+		_poll_library_commit()
 
 
 func get_debug_summary() -> Dictionary:
@@ -1021,8 +1240,19 @@ func get_debug_summary() -> Dictionary:
 			"touch_scale": Config.get_touch_scale(),
 			"touch_haptics": Config.get_touch_haptics(),
 			"flash_guard": Config.get_flash_guard_mode(),
+			"audio_latency_mode": Config.get_audio_latency_mode(),
+			"quick_resume": Config.get_quick_resume(),
+			"rewind_enabled": Config.get_rewind_enabled(),
+			"rewind_interval_frames": Config.get_rewind_interval_frames(),
+			"rewind_budget_mb": Config.get_rewind_budget_mb(),
 		},
 		"backup_import_pending": _backup_import_pending,
+		"library_export_pending": _library_export_pending,
+		"library_import_pending": _library_import_pending,
+		"library_commit_pending": _library_commit_pending,
+		"library_plan": _library_import_plan.get("counts", {}) if not _library_import_plan.is_empty() else {},
+		"library_last_export": _library_last_export,
+		"library_last_import": _library_last_import,
 		"backup_plan": _backup_import_plan.get("counts", {}) if not _backup_import_plan.is_empty() else {},
 		"backup_last_export": _backup_last_export,
 		"backup_last_import": _backup_last_import,

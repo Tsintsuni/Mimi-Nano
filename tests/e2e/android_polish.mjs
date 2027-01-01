@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
 	projectRoot, startServer, launchBrowser, newContext, attachLogs, waitForApp,
-	snapshot, waitForSnapshot, sleep, Checks
+	snapshot, waitForSnapshot, sleep, Checks, acceptQuickResumeIfShown
 } from "./lib.mjs";
 
 const PORT = Number(process.env.MIMI_E2E_PORT || 8077);
@@ -136,8 +136,9 @@ async function main() {
 		await press(page, ["Enter"]);
 		await waitForSnapshot(page, (s) => s.locale === "es_MX", 5000, "locale switched back to es_MX");
 		checks.ok(true, "LANGUAGE row cycles back to es_MX");
-		// Install row (index 16 from language: 9 choice rows incl. flash guard + core opts, controller, shaders, add, manage, export, import, install)
-		await press(page, Array(16).fill("ArrowDown"), 55);
+		// Install row (index 23 from language: 14 rows before it incl. the
+		// latency/quick-resume/rewind choices and library export/import).
+		await press(page, Array(23).fill("ArrowDown"), 55);
 		await sleep(200);
 		snap = await snapshot(page);
 		checks.equal(snap.ui.focus_id, "install", "D-pad down reaches the INSTALL APP row");
@@ -161,7 +162,7 @@ async function main() {
 		await sleep(2800);
 
 		// ---- touch_controls = on shows the pad without touch -----------
-		await press(page, Array(12).fill("ArrowUp"), 55); // install(16) -> touch_controls(4)
+		await press(page, Array(19).fill("ArrowUp"), 55); // install(23) -> touch_controls(4)
 		await sleep(200);
 		checks.equal((await snapshot(page)).ui.focus_id, "touch_controls", "Up navigation returns to TOUCH CONTROLS");
 		await press(page, ["Enter"]); // auto -> on
@@ -172,6 +173,7 @@ async function main() {
 		await sleep(300);
 		// Home state was restored (SYSTEMS tab, game rail focused) -> launch immediately.
 		await press(page, ["Enter"]);
+		await acceptQuickResumeIfShown(page);
 		snap = await waitForSnapshot(page, (s) => s.screen === "player" && s.startup_state === 1 && s.ui && s.ui.touchpad_visible === true, 40000, "pad visible with touch_controls=on");
 		checks.equal(snap.ui.touchpad_visible, true, "touch_controls=on shows the gamepad even in keyboard mode");
 		// exit back to home
@@ -196,7 +198,7 @@ async function main() {
 		checks.ok(true, "TOUCH CONTROLS cycles on -> off -> auto");
 		// Settings -> Core options sub-screen and back restores the focus row.
 		await press(page, Array(4).fill("ArrowUp"), 60);
-		await press(page, Array(9).fill("ArrowDown"), 55);
+		await press(page, Array(14).fill("ArrowDown"), 55);
 		await sleep(200);
 		checks.equal((await snapshot(page)).ui.focus_id, "core_options", "navigates to CORE OPTIONS row");
 		await press(page, ["Enter"]);

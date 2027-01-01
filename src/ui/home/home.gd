@@ -9,9 +9,11 @@
 ## IndexedDB library.
 
 signal play_requested(core_path: String, rom_path: String, system: String)
+signal play_fresh_requested(core_path: String, rom_path: String, system: String)
 signal settings_requested
 
 const CardButton = preload("res://src/ui/components/card_button.gd")
+const StateStore = preload("res://src/ui/player/state_store.gd")
 const NavRepeat = preload("res://src/ui/models/nav_repeat.gd")
 const CoreCatalog = preload("res://src/core/core_catalog.gd")
 const HomeLayoutScene = preload("res://src/ui/home/home_layout.tscn")
@@ -102,6 +104,15 @@ var _sheet_cancel: Button
 var _sheet_system := ""
 var _sheet_path := ""
 var _sheet_title_text := ""
+# Quick-resume bottom sheet (Continue / Start fresh / Cancel).
+var _resume_sheet: Control
+var _resume_title: Label
+var _resume_continue: Button
+var _resume_new: Button
+var _resume_cancel: Button
+var _resume_system := ""
+var _resume_path := ""
+var _resume_title_text := ""
 
 
 func _ready() -> void:
@@ -116,6 +127,7 @@ func _ready() -> void:
 	_refresh_all()
 	_refresh_labels()
 	_build_favorite_sheet()
+	_build_resume_sheet()
 	_update_clock()
 
 
@@ -165,6 +177,13 @@ func _on_install_pressed() -> void:
 
 func _input(event: InputEvent) -> void:
 	if _search != null and _search.is_open():
+		return
+	if _resume_sheet != null and _resume_sheet.visible:
+		var resume_rect: Rect2 = _resume_sheet.panel.get_global_rect()
+		if event is InputEventScreenTouch and (event as InputEventScreenTouch).pressed and not resume_rect.has_point((event as InputEventScreenTouch).position):
+			_close_resume_sheet()
+		elif event is InputEventMouseButton and (event as InputEventMouseButton).pressed and not resume_rect.has_point((event as InputEventMouseButton).position):
+			_close_resume_sheet()
 		return
 	if _favorite_sheet != null and _favorite_sheet.visible:
 		var panel_rect: Rect2 = _favorite_sheet.panel.get_global_rect()
@@ -334,6 +353,11 @@ func _grid_cols() -> int:
 func _unhandled_input(event: InputEvent) -> void:
 	var fresh := _nav.is_new_press(event)
 	if _search != null and _search.is_open():
+		return
+	if _resume_sheet != null and _resume_sheet.visible:
+		if event.is_action_pressed("mimi_back") or event.is_action_pressed("ui_cancel"):
+			_close_resume_sheet()
+			get_viewport().set_input_as_handled()
 		return
 	if _favorite_sheet != null and _favorite_sheet.visible:
 		if event.is_action_pressed("mimi_back") or event.is_action_pressed("ui_cancel"):
@@ -991,7 +1015,7 @@ func _launch_game_index(index: int) -> void:
 	_launch_entry(system, rom)
 
 
-func _launch_entry(system: String, rom: String) -> void:
+func _launch_entry(system: String, rom: String, skip_resume_prompt: bool = false) -> void:
 	var core := Library.resolve_core(system)
 	if core.is_empty() or not CoreCatalog.has_core(core):
 		Sfx.play("error")
@@ -1003,8 +1027,130 @@ func _launch_entry(system: String, rom: String) -> void:
 		_set_message("home.recent_missing", [rom.get_file()])
 		_refresh_hints()
 		return
+	if not skip_resume_prompt and Config.get_quick_resume():
+		var game: Dictionary = Library.get_game_by_path(rom)
+		var title := str(game.get("title", ""))
+		if title.is_empty():
+			title = rom.get_file().get_basename()
+		var store := StateStore.new(rom, system, title)
+		if store.has_resume_state():
+			_open_resume_sheet(system, rom, title)
+			return
 	Sfx.play("launch")
 	play_requested.emit(core, rom, system)
+
+
+# ---- quick-resume sheet ----------------------------------------------------
+
+func _build_resume_sheet() -> void:
+	_resume_sheet = MimiModal.new()
+	_resume_sheet.name = "ResumeSheet"
+	_resume_sheet.visible = false
+	add_child(_resume_sheet)
+	var modal_state: Dictionary = _resume_sheet.get_ui_state()
+	var dim := modal_state.get("dim") as ColorRect
+	if dim != null:
+		dim.color = Color(MimiPalette.INK.r, MimiPalette.INK.g, MimiPalette.INK.b, 0.72)
+		dim.gui_input.connect(_on_resume_dim_input)
+	_resume_sheet.panel.add_theme_stylebox_override("panel", MimiThemeFactory.button_box(MimiPalette.DEEP, MimiPalette.ACCENT, 2, 16.0, 14.0))
+	var col: VBoxContainer = _resume_sheet.content
+	col.add_theme_constant_override("separation", 10)
+	_resume_title = Label.new()
+	_resume_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_resume_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_resume_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_resume_title.clip_text = true
+	_resume_title.max_lines_visible = 2
+	MimiThemeFactory.style_body(_resume_title, MimiThemeFactory.SMALL_FONT_SIZE)
+	_resume_title.add_theme_color_override("font_color", MimiPalette.WHITE)
+	col.add_child(_resume_title)
+	_resume_continue = _make_sheet_button("Continue")
+	_resume_continue.pressed.connect(_on_resume_continue_pressed)
+	col.add_child(_resume_continue)
+	_resume_new = _make_sheet_button("StartFresh")
+	_resume_new.pressed.connect(_on_resume_new_pressed)
+	col.add_child(_resume_new)
+	_resume_cancel = _make_sheet_button("Cancel")
+	_resume_cancel.pressed.connect(_close_resume_sheet)
+	col.add_child(_resume_cancel)
+	_refresh_resume_texts()
+
+
+func _refresh_resume_texts() -> void:
+	if _resume_sheet == null:
+		return
+	_resume_continue.text = Locale.t("home.resume_continue")
+	_resume_new.text = Locale.t("home.resume_new")
+	_resume_cancel.text = Locale.t("home.sheet_cancel")
+	_resume_title.text = Locale.t("home.resume_title", [_resume_title_text])
+
+
+func _refresh_resume_layout() -> void:
+	if _resume_sheet == null:
+		return
+	var safe := Ui.safe_rect()
+	var margin := 12.0
+	var width := maxf(120.0, safe.size.x - margin * 2.0)
+	var height := minf(300.0, maxf(236.0, safe.size.y - margin * 2.0))
+	var pos := Vector2(safe.position.x + margin, safe.end.y - height - 8.0)
+	_resume_sheet.configure(Rect2(pos, Vector2(width, height)))
+	var title_h := 44.0 if width < 400.0 else 34.0
+	_resume_title.custom_minimum_size = Vector2(width - 32.0, title_h)
+	var font_size := 11 if width < 400.0 else MimiThemeFactory.FONT_SIZE
+	for button: Button in [_resume_continue, _resume_new, _resume_cancel]:
+		button.add_theme_font_size_override("font_size", font_size)
+
+
+func _open_resume_sheet(system: String, rom: String, title: String) -> void:
+	_resume_system = system
+	_resume_path = rom
+	_resume_title_text = title
+	_scroll_velocity = 0.0
+	_refresh_resume_texts()
+	_refresh_resume_layout()
+	_resume_sheet.visible = true
+	_resume_sheet.open(_search.get("button") if _search != null else null)
+	_resume_continue.grab_focus()
+	Sfx.play("move")
+	_request_back_guard_refresh()
+
+
+func _close_resume_sheet() -> void:
+	if _resume_sheet == null or not _resume_sheet.visible:
+		return
+	_resume_sheet.close()
+	_suppress_card_until_ms = Time.get_ticks_msec() + 250
+	_request_back_guard_refresh()
+
+
+func _on_resume_dim_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and (event as InputEventMouseButton).pressed:
+		_close_resume_sheet()
+
+
+func _on_resume_continue_pressed() -> void:
+	var system := _resume_system
+	var path := _resume_path
+	_close_resume_sheet()
+	var core := Library.resolve_core(system)
+	if core.is_empty():
+		return
+	Sfx.play("launch")
+	play_requested.emit(core, path, system)
+
+
+func _on_resume_new_pressed() -> void:
+	var system := _resume_system
+	var path := _resume_path
+	var title := _resume_title_text
+	_close_resume_sheet()
+	var store := StateStore.new(path, system, title)
+	store.delete_resume_state()
+	var core := Library.resolve_core(system)
+	if core.is_empty():
+		return
+	Sfx.play("launch")
+	play_fresh_requested.emit(core, path, system)
 
 
 func _accept_saved_entry(entries: Array, index: int) -> void:
@@ -1174,9 +1320,12 @@ func _refresh_sheet_texts() -> void:
 	var fav := Library.is_favorite(_sheet_system, _sheet_path)
 	_sheet_favorite.text = Locale.t("home.sheet_favorite_remove" if fav else "home.sheet_favorite_add")
 	_sheet_title.text = _sheet_title_text
+	_refresh_resume_texts()
 
 
 func _refresh_sheet_layout() -> void:
+	if _resume_sheet != null:
+		_refresh_resume_layout()
 	if _favorite_sheet == null:
 		return
 	var safe := Ui.safe_rect()
@@ -1226,7 +1375,9 @@ func _on_sheet_play_pressed() -> void:
 	var system := _sheet_system
 	var path := _sheet_path
 	_close_favorite_sheet()
-	_launch_entry(system, path)
+	# Long-press "Play" launches directly, continuing from a quick-resume
+	# snapshot when one exists instead of asking.
+	_launch_entry(system, path, true)
 
 
 func _on_sheet_favorite_pressed() -> void:
@@ -1251,6 +1402,8 @@ func _request_back_guard_refresh() -> void:
 func is_modal_open() -> bool:
 	if _favorite_sheet != null and _favorite_sheet.visible:
 		return true
+	if _resume_sheet != null and _resume_sheet.visible:
+		return true
 	return _search != null and _search.is_open()
 
 
@@ -1267,6 +1420,9 @@ func has_back_action() -> bool:
 ## Android back gesture / browser back: close sheet/search, leave the current
 ## tab for Sistemas, or drop game focus before letting the browser exit.
 func request_back() -> bool:
+	if _resume_sheet != null and _resume_sheet.visible:
+		_close_resume_sheet()
+		return true
 	if _favorite_sheet != null and _favorite_sheet.visible:
 		_close_favorite_sheet()
 		return true
@@ -1407,6 +1563,9 @@ func get_debug_summary() -> Dictionary:
 		"sheet_title": _sheet_title_text,
 		"sheet_system": _sheet_system,
 		"sheet_buttons": _sheet_buttons_debug(),
+		"resume_sheet_open": _resume_sheet != null and _resume_sheet.visible,
+		"resume_sheet_title": _resume_title_text,
+		"resume_sheet_buttons": _resume_sheet_buttons_debug(),
 		"scroll_offset": _scroll_offset,
 		"scroll_velocity": _scroll_velocity,
 		"scroll_dragging": _scroll_dragging,
@@ -1417,6 +1576,20 @@ func get_debug_summary() -> Dictionary:
 		"empty_label_rect": _rect_dict(Rect2(_empty_label.position, _empty_label.size)) if _empty_label != null else {},
 		"geom": geom_summary,
 	}
+
+
+func _resume_sheet_buttons_debug() -> Dictionary:
+	if _resume_sheet == null or not _resume_sheet.visible:
+		return {}
+	var out := {}
+	for pair: Array in [["continue", _resume_continue], ["new", _resume_new], ["cancel", _resume_cancel]]:
+		var b := pair[1] as Button
+		if b != null:
+			var r := b.get_global_rect()
+			out[pair[0]] = {"x": r.position.x, "y": r.position.y, "w": r.size.x, "h": r.size.y}
+	var panel_rect: Rect2 = _resume_sheet.panel.get_global_rect()
+	out["panel"] = {"x": panel_rect.position.x, "y": panel_rect.position.y, "w": panel_rect.size.x, "h": panel_rect.size.y}
+	return out
 
 
 func _sheet_buttons_debug() -> Dictionary:

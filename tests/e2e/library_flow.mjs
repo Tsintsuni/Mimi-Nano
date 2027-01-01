@@ -9,7 +9,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import {
 	projectRoot, startServer, launchBrowser, newContext, attachLogs, waitForApp,
-	snapshot, waitForSnapshot, sleep, Checks, clickUiRect
+	snapshot, waitForSnapshot, sleep, Checks, clickUiRect, acceptQuickResumeIfShown
 } from "./lib.mjs";
 
 const PORT = Number(process.env.MIMI_E2E_PORT || 8073);
@@ -104,6 +104,7 @@ async function launchFirstGame(page) {
 	await page.keyboard.press("Enter");
 	await sleep(200);
 	await page.keyboard.press("Enter");
+	await acceptQuickResumeIfShown(page);
 	await waitForSnapshot(page, (s) => s.screen === "player" && s.startup_state === 1, 40000, "player startup");
 }
 
@@ -335,6 +336,7 @@ async function main() {
 		await page.keyboard.press("ArrowRight"); // select index 1 = MIMI SRAM
 		await sleep(250);
 		await page.keyboard.press("Enter"); // launch
+		await acceptQuickResumeIfShown(page);
 		snap = await waitForSnapshot(page, (s) => s.screen === "player" && s.startup_state === 1, 40000, "sram game relaunched");
 		checks.equal(snap.active_rom_id, sramId, "relaunched the SRAM game after reload");
 		await sleep(700);
@@ -354,7 +356,7 @@ async function main() {
 		checks.equal(cur.screen, "home", "home after exiting the second game");
 		await page.keyboard.press("v"); // mimi_y = Settings
 		await waitForSnapshot(page, (s) => s.screen === "settings", 8000, "settings opened");
-		for (let i = 0; i < 13; i++) {
+		for (let i = 0; i < 18; i++) {
 			await page.keyboard.press("ArrowDown");
 			await sleep(70);
 		}
