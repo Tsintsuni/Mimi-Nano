@@ -28,6 +28,7 @@ const TouchGamepad = preload("res://src/ui/components/touch_gamepad.gd")
 const LibraryBackup = preload("res://src/ui/models/library_backup.gd")
 const LibraryBackupService = preload("res://src/core/library_backup_service.gd")
 const CoreOptionsI18n = preload("res://src/core/core_options_i18n.gd")
+const CheatModel = preload("res://src/ui/models/cheat_model.gd")
 
 var failures: int = 0
 var checks: int = 0
@@ -50,6 +51,7 @@ func _ready() -> void:
 	_test_state_store_paths()
 	_test_save_backup_and_flash()
 	_test_new_features()
+	_test_cheats()
 	_test_touch_layout()
 	_test_touch_gamepad()
 	_test_touch_gesture()
@@ -107,7 +109,7 @@ func _test_core_catalog() -> void:
 		bases.append(str(core["base"]))
 		_check(str(core.get("firmware", "")) == "none", "core %s needs no firmware" % core["id"])
 		_check((core.get("hw", []) as Array).is_empty(), "core %s is software-only" % core["id"])
-		_check(not bool(core.get("cheats", false)) and not bool(core.get("disk_control", false)), "core %s has no cheats/disk control" % core["id"])
+		_check(bool(core.get("cheats", false)) and not bool(core.get("disk_control", false)), "core %s supports cheats and no disk control" % core["id"])
 	ids.sort()
 	_check(ids == ["gambatte", "mgba", "nestopia", "snes9x"], "catalog ids are gambatte/mgba/nestopia/snes9x")
 	_check(bases.has("gambatte_libretro") and bases.has("mgba_libretro") and bases.has("nestopia_libretro") and bases.has("snes9x_libretro"), "catalog base names present")
@@ -125,7 +127,7 @@ func _test_core_catalog() -> void:
 	_check(CoreCatalog.find_core("snes9x_libretro").get("name", "") == "Snes9x", "find_core returns catalog entry")
 	_check(CoreCatalog.find_core("gambatte_libretro").has("recommended_options") == false, "Gambatte has no recommended options")
 	_check(str((CoreCatalog.find_core("nestopia_libretro").get("recommended_options", {}) as Dictionary).get("nestopia_blargg_ntsc_filter", "")) == "disabled", "Nestopia recommends disabling the NTSC filter")
-	_check(not CoreCatalog.supports_cheats("mgba_libretro"), "cheats disabled")
+	_check(CoreCatalog.supports_cheats("mgba_libretro") and CoreCatalog.supports_cheats("gambatte_libretro"), "cheats enabled for all four cores")
 	_check(not CoreCatalog.supports_disk_control("snes9x_libretro"), "disk control disabled")
 	_check(CoreCatalog.supports_save_states("gambatte_libretro") and CoreCatalog.supports_rewind("nestopia_libretro"), "save states/rewind enabled")
 	_check(CoreCatalog.core_profile_names().size() == 4, "controller profiles cover four cores")
@@ -270,7 +272,7 @@ func _test_web_host_offline() -> void:
 	_check(host.save_state("user://states/x.state0") == ERR_UNAVAILABLE, "save_state unavailable off-web")
 	_check(host.load_state("user://states/missing.state0") == ERR_UNAVAILABLE, "load_state unavailable off-web")
 	_check(host.load_rewind(0) == ERR_UNAVAILABLE, "load_rewind unavailable off-web")
-	_check(not host.has_disk_control() and not host.supports_cheats(), "stub capabilities false")
+	_check(not host.has_disk_control() and host.supports_cheats(), "web host supports cheats but not disk control")
 	_check(host.disk_set_index(0) == ERR_UNAVAILABLE and host.disk_set_ejected(true) == ERR_UNAVAILABLE, "disk stubs return unavailable")
 	_check(host.get_flash_metric().get("frame", 0) == -1, "flash metric neutral stub")
 	_check(host.get_rewind_thumbnail(0).is_empty(), "missing rewind thumbnail returns empty")
@@ -293,10 +295,56 @@ func _test_web_host_offline() -> void:
 		_check(status.has(key), "status exposes '%s'" % key)
 	var caps: Dictionary = status.get("capabilities", {})
 	_check(caps.has("save_states") and caps.has("rewind") and caps.has("cheats") and caps.has("disk_control") and caps.has("fast_forward"), "capabilities shape")
-	_check(not bool(caps.get("cheats", true)) and not bool(caps.get("disk_control", true)), "cheat/disk capabilities false")
+	_check(bool(caps.get("cheats", false)) and not bool(caps.get("disk_control", true)), "cheat capability true, disk false")
 	_check(int(host.get_video_geometry().get("revision", -1)) == 0, "geometry starts at revision 0")
 	_check(host.poll_video() == null, "poll_video returns null off-web")
 	_check(host.pull_audio(256).is_empty(), "pull_audio empty off-web")
+
+
+# ---- cheats (pure model + config persistence) ------------------------------
+
+func _test_cheats() -> void:
+	var entry := CheatModel.sanitize_entry({ "name": "  Infinite lives  ", "code": " 012-345-678 ", "enabled": 1 })
+	_check(str(entry.get("name", "")) == "Infinite lives" and str(entry.get("code", "")) == "012-345-678" and bool(entry.get("enabled", false)), "cheat entry sanitizes name/code/enabled")
+	_check(CheatModel.sanitize_entry({ "name": "x", "code": "   " }).is_empty(), "empty cheat code rejected")
+	var long_entry := CheatModel.sanitize_entry({ "name": "n".repeat(120), "code": "c".repeat(CheatModel.MAX_CODE_LENGTH + 50) })
+	_check(str(long_entry.get("name", "")).length() == CheatModel.MAX_NAME_LENGTH and str(long_entry.get("code", "")).length() == CheatModel.MAX_CODE_LENGTH, "cheat entry caps name and code length")
+	var cht := "[Cheats]\ncheats = 3\ncheat0_desc = \"Lives\"\ncheat0_code = \"00A-001-0FF\"\ncheat0_enable = true\ncheat1_desc = Two lines\ncheat1_code = \"01A-002-0FF\\n02A-003-0FF\"\ncheat1_enable = 0\ncheat2_desc = Third\ncheat2_code = \"03A-004-0FF\"\ncheat2_enable = yes\n"
+	var parsed := CheatModel.parse_cht(cht)
+	_check(bool(parsed.get("ok", false)) and (parsed.get("entries", []) as Array).size() == 3, ".cht parser reads 3 entries")
+	var entries: Array = parsed.get("entries", [])
+	_check(str((entries[0] as Dictionary).get("name", "")) == "Lives" and bool((entries[0] as Dictionary).get("enabled", false)), ".cht quotes and enabled=true parsed")
+	_check(str((entries[1] as Dictionary).get("code", "")) == "01A-002-0FF\n02A-003-0FF" and not bool((entries[1] as Dictionary).get("enabled", true)), ".cht \\n unescaped and enable=0 parsed")
+	_check(str((entries[2] as Dictionary).get("name", "")) == "Third" and bool((entries[2] as Dictionary).get("enabled", false)), ".cht unquoted desc and enable=yes parsed")
+	_check(not bool(CheatModel.parse_cht("cheats = 1\ncheat0_desc = \"x\"\ncheat0_code = \"\"\n").get("ok", true)), ".cht with no codes fails")
+	_check(not bool(CheatModel.parse_cht("not a cheat file").get("ok", true)), "garbage .cht fails")
+	_check(CheatModel.parse_cht(cht.replace("cheats = 3", "cheats = 1")).get("entries", []).size() == 1, ".cht cheats=N limits entries")
+	var codes := CheatModel.enabled_codes(entries)
+	_check(codes.size() == 2 and codes[0] == "00A-001-0FF" and codes[1] == "03A-004-0FF", "enabled_codes returns only enabled codes")
+	var added := CheatModel.add_entry(entries, { "name": "Fourth", "code": "04A-005-0FF", "enabled": false })
+	_check(bool(added.get("ok", false)) and (added.get("entries", []) as Array).size() == 4, "add_entry appends")
+	var duplicate := CheatModel.add_entry(added.get("entries", []), { "name": "Other name", "code": "04A-005-0FF" })
+	_check(not bool(duplicate.get("ok", true)) and str(duplicate.get("error", "")) == "duplicate", "add_entry rejects duplicate codes")
+	var invalid := CheatModel.add_entry(added.get("entries", []), { "name": "x", "code": "" })
+	_check(str(invalid.get("error", "")) == "invalid_code", "add_entry rejects empty code")
+	var toggled := CheatModel.toggle_entry(entries, 1)
+	_check(bool((toggled[1] as Dictionary).get("enabled", false)) and CheatModel.enabled_codes(toggled).size() == 3, "toggle_entry flips enabled flag")
+	var removed := CheatModel.remove_entry(entries, 0)
+	_check(removed.size() == 2 and str((removed[0] as Dictionary).get("name", "")) == "Two lines", "remove_entry removes index")
+	var merged := CheatModel.merge_entries(entries, [
+		{ "name": "Lives", "code": "00A-001-0FF", "enabled": true },
+		{ "name": "New", "code": "09A-009-0FF", "enabled": true },
+	])
+	_check((merged.get("entries", []) as Array).size() == 4 and int(merged.get("added", 0)) == 1 and int(merged.get("skipped", 0)) == 1, "merge_entries skips duplicate codes")
+	_check(CheatModel.game_key_for_path("rom://abc123") == "abc123" and CheatModel.game_key_for_path("other", "fallback") == "fallback" and CheatModel.game_key_for_path("other") == "other", "game_key_for_path extracts rom id")
+	Config.clear_cheats("cheat-test-game")
+	_check(Config.get_cheats("cheat-test-game").is_empty(), "no cheat profile before saving")
+	_check(Config.set_cheats("cheat-test-game", { "entries": entries }), "set_cheats persists profile")
+	var stored := Config.get_cheats("cheat-test-game")
+	_check(CheatModel.entries_of(stored).size() == 3 and Config.get_cheat_entries("cheat-test-game").size() == 3, "get_cheats returns sanitized profile")
+	_check(Config.clear_cheats("cheat-test-game") and Config.get_cheats("cheat-test-game").is_empty(), "clear_cheats removes profile")
+	var map := CheatModel.sanitize_map({ "ok": { "entries": entries }, "bad": { "entries": [{ "code": "" }] }, "": { "entries": entries } })
+	_check(map.size() == 1 and map.has("ok"), "sanitize_map drops empty/invalid profiles")
 
 
 # ---- core options cache ----------------------------------------------------

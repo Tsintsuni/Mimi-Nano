@@ -26,6 +26,14 @@ var insets: Dictionary = { "left": 0.0, "top": 0.0, "right": 0.0, "bottom": 0.0 
 var density := 1.0
 var physical := Vector2i(1280, 720)
 var subviewport: SubViewport
+## Set by App. Requests one UI SubViewport repaint (the app renders the UI
+## on demand: UPDATE_ONCE when requested, UPDATE_DISABLED at rest).
+var redraw_sink: Callable
+
+
+func request_redraw() -> void:
+	if redraw_sink.is_valid():
+		redraw_sink.call()
 
 
 ## Applies new window metrics. Returns true when anything changed.

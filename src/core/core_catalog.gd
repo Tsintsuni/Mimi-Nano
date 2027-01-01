@@ -11,13 +11,14 @@ extends RefCounted
 ##   hw                    always [] (software video only)
 ##   recommended_options   defaults applied before user overrides
 ##   save_states/rewind    core capability
-##   cheats/disk_control   always false on web
+##   cheats                 all four cores implement retro_cheat_set/reset
+##   disk_control           always false on web
 
 const CORE_CATALOG := [
-	{ "id": "gambatte", "name": "Gambatte", "base": "gambatte_libretro", "systems": ["Game Boy"], "firmware": "none", "hw": [], "save_states": true, "rewind": true, "cheats": false, "disk_control": false },
-	{ "id": "mgba", "name": "mGBA", "base": "mgba_libretro", "systems": ["Game Boy Advance"], "firmware": "none", "hw": [], "save_states": true, "rewind": true, "cheats": false, "disk_control": false },
-	{ "id": "nestopia", "name": "Nestopia", "base": "nestopia_libretro", "systems": ["NES"], "firmware": "none", "hw": [], "recommended_options": { "nestopia_blargg_ntsc_filter": "disabled" }, "save_states": true, "rewind": true, "cheats": false, "disk_control": false },
-	{ "id": "snes9x", "name": "Snes9x", "base": "snes9x_libretro", "systems": ["SNES"], "firmware": "none", "hw": [], "save_states": true, "rewind": true, "cheats": false, "disk_control": false },
+	{ "id": "gambatte", "name": "Gambatte", "base": "gambatte_libretro", "systems": ["Game Boy"], "firmware": "none", "hw": [], "save_states": true, "rewind": true, "cheats": true, "disk_control": false },
+	{ "id": "mgba", "name": "mGBA", "base": "mgba_libretro", "systems": ["Game Boy Advance"], "firmware": "none", "hw": [], "save_states": true, "rewind": true, "cheats": true, "disk_control": false },
+	{ "id": "nestopia", "name": "Nestopia", "base": "nestopia_libretro", "systems": ["NES"], "firmware": "none", "hw": [], "recommended_options": { "nestopia_blargg_ntsc_filter": "disabled" }, "save_states": true, "rewind": true, "cheats": true, "disk_control": false },
+	{ "id": "snes9x", "name": "Snes9x", "base": "snes9x_libretro", "systems": ["SNES"], "firmware": "none", "hw": [], "save_states": true, "rewind": true, "cheats": true, "disk_control": false },
 ]
 
 const FIRMWARE := {}
@@ -80,8 +81,8 @@ static func supports_rewind(base_or_path: String) -> bool:
 	return bool(find_core(base_or_path).get("rewind", true))
 
 
-static func supports_cheats(_base_or_path: String) -> bool:
-	return false
+static func supports_cheats(base_or_path: String) -> bool:
+	return bool(find_core(base_or_path).get("cheats", false))
 
 
 static func supports_disk_control(_base_or_path: String) -> bool:

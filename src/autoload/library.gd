@@ -492,6 +492,7 @@ func delete_game(id: String) -> bool:
 	if game_options.has(id):
 		game_options.erase(id)
 		Config.set_game_core_options(game_options)
+	Config.clear_cheats(id)
 	if _bridge.is_available():
 		Config.flush_web_fs()
 		refresh_if_needed()

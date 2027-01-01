@@ -174,7 +174,7 @@ async function pauseByTouch(page, cdp) {
 	const s = await evalSnap(page);
 	const c = findButton(s, "pause");
 	await tapRect(page, cdp, c, 70);
-	const paused = await waitPhone(page, (x) => x.panel === "pause" && x.paused === true && x.ui && x.ui.pause_buttons && x.ui.pause_buttons.length === 8, 6000, "pause");
+	const paused = await waitPhone(page, (x) => x.panel === "pause" && x.paused === true && x.ui && x.ui.pause_buttons && x.ui.pause_buttons.length === 9, 6000, "pause");
 	await sleep(350);
 	return paused;
 }

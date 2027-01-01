@@ -283,6 +283,7 @@ func _refresh_slots() -> void:
 		_slot_labels.append(info)
 	_refresh_action_texts()
 	_refresh_hints()
+	Ui.request_redraw()
 
 
 func _clear_grid() -> void:
@@ -484,6 +485,7 @@ func _refresh_status() -> void:
 	if _status_label == null:
 		return
 	_status_label.text = "" if _status_key.is_empty() else Locale.t(_status_key, _status_args)
+	Ui.request_redraw()
 
 
 func _on_locale_changed() -> void:

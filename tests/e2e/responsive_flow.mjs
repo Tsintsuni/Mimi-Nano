@@ -271,7 +271,7 @@ async function main() {
 
 		// ---------- Pause menu (portrait) ------------------------------------
 		await tapRect(page, cdp, pauseBtn);
-		snap = await waitForSnapshot(page, (s) => s.panel === "pause" && s.paused === true && s.ui.pause_buttons && s.ui.pause_buttons.length === 8, 8000, "pause menu portrait");
+		snap = await waitForSnapshot(page, (s) => s.panel === "pause" && s.paused === true && s.ui.pause_buttons && s.ui.pause_buttons.length === 9, 8000, "pause menu portrait");
 		const pbs = snap.ui.pause_buttons;
 		checks.ok(pbs.every((b) => b.h >= 48 && b.w >= 300 && b.x >= 8 && b.x + b.w <= 403), "portrait pause buttons are full-width >= 48px targets");
 		checks.ok(new Set(pbs.map((b) => Math.round(b.x))).size === 1, "portrait pause menu is a single column");
@@ -411,7 +411,7 @@ async function main() {
 		await page.screenshot({ path: path.join(SHOTS, "landscape_player.png") });
 		// Pause menu in landscape: 2x4 grid.
 		await tapRect(page, cdp, byId(landPad, "pause"));
-		snap = await waitForSnapshot(page, (s) => s.panel === "pause" && s.ui.pause_buttons && s.ui.pause_buttons.length === 8, 8000, "landscape pause");
+		snap = await waitForSnapshot(page, (s) => s.panel === "pause" && s.ui.pause_buttons && s.ui.pause_buttons.length === 9, 8000, "landscape pause");
 		const lpbs = snap.ui.pause_buttons;
 		checks.ok(lpbs.every((b) => b.h >= 48 && b.w >= 300), "landscape pause buttons are >= 48px high and wide");
 		checks.ok(new Set(lpbs.map((b) => Math.round(b.x))).size === 2, "landscape pause menu is a 2-column grid");

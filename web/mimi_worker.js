@@ -54,6 +54,8 @@ var rewindNextAt = 0;
 
 var sramLast = null;
 var rtcLast = null;
+var activeCheats = [];
+var MAX_ACTIVE_CHEATS = 128;
 var RTC_SNAPSHOT_EVERY_FRAMES = 30;
 
 // Battery diagnostics: tick/log-poll counters reported once per second while
@@ -174,6 +176,8 @@ async function handleStart(msg) {
 			}
 		}
 		if (flashMetric) flashMetric.reset();
+		activeCheats = Array.isArray(msg.cheats) ? msg.cheats.map(function (c) { return String(c); }) : [];
+		applyCheats(activeCheats);
 		var info = safeInfo();
 		fps = info.fps > 1 ? info.fps : 60;
 		sampleRate = info.sampleRate > 0 ? info.sampleRate : 48000;
@@ -212,7 +216,7 @@ async function handleStart(msg) {
 			capabilities: {
 				saveStates: !!info.supportsSerialize,
 				rewind: !!info.supportsSerialize && rewind.enabled,
-				cheats: false,
+				cheats: typeof M._mimi_core_cheat_set === "function" && typeof M._mimi_core_cheat_reset === "function",
 				diskControl: false
 			},
 			frameSerial: 0,
@@ -228,6 +232,33 @@ async function handleStart(msg) {
 	} catch (err) {
 		post({ type: "start_error", message: String(err && err.message ? err.message : err) });
 		started = false;
+	}
+}
+
+// ---- cheats ----------------------------------------------------------------
+// Codes are plain libretro cheat strings (Game Genie, GameShark, Pro Action
+// Replay depending on the core). Reset first, then set every enabled code in
+// order so toggling a cheat off actually removes it on cores (mGBA) that
+// ignore the per-index enabled flag.
+function applyCheats(codes) {
+	activeCheats = Array.isArray(codes) ? codes.slice(0, MAX_ACTIVE_CHEATS).map(function (c) { return String(c); }) : [];
+	if (!M || typeof M._mimi_core_cheat_reset !== "function" || typeof M._mimi_core_cheat_set !== "function") {
+		post({ type: "cheats_applied", count: 0, supported: false });
+		return;
+	}
+	try {
+		M._mimi_core_cheat_reset();
+		var cSet = M.cwrap("mimi_core_cheat_set", null, ["number", "number", "string"]);
+		var index = 0;
+		for (var i = 0; i < activeCheats.length; i++) {
+			var code = activeCheats[i];
+			if (!code) continue;
+			cSet(index, 1, code);
+			index++;
+		}
+		post({ type: "cheats_applied", count: index, supported: true });
+	} catch (err) {
+		post({ type: "log", text: "cheats: " + String(err && err.message ? err.message : err) });
 	}
 }
 
@@ -540,6 +571,7 @@ function handleUnserialize(msg) {
 		M._free(ptr);
 		M._mimi_core_audio_clear();
 		if (ok === 1) {
+			applyCheats(activeCheats);
 			snapshotSram(false);
 			snapshotRtc(false);
 			if (!paused) { deadline = performance.now(); scheduleTick(0); }
@@ -584,6 +616,7 @@ function handleRewindLoad(msg) {
 		rewind.lastCapturedFrame = entry.frame;
 		emuFrames = entry.frame;
 		deadline = performance.now();
+		applyCheats(activeCheats);
 		snapshotSram(false);
 		snapshotRtc(false);
 		postRewindEntries();
@@ -666,7 +699,13 @@ function handleMessage(msg) {
 			stopRewindHold();
 			return;
 		case "reset":
-			if (M) M._mimi_core_reset();
+			if (M) {
+				M._mimi_core_reset();
+				applyCheats(activeCheats);
+			}
+			return;
+		case "cheats_apply":
+			applyCheats(msg.codes || []);
 			return;
 		case "serialize":
 			handleSerialize(msg);

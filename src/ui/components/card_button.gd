@@ -1,13 +1,17 @@
 ﻿extends Button
 
 ## Tappable, selectable card used by the home carousels, save-state gallery
-## and rewind timeline. The selected card gets a slow rainbow border and
-## corner brackets (8 s hue cycle, no flashing), a small drop shadow and an
-## optional system color tag. With UI EFFECTS off the selection stays orange.
+## and rewind timeline. Changing the selected card plays a brief rainbow sweep
+## (0.8 s) on its border and corner brackets, then settles on the static accent
+## color; a drop shadow and an optional system color tag round it out. With UI
+## EFFECTS off the selection stays orange immediately. The sweep only runs
+## while active and requests UI repaints through Ui.request_redraw(), so an
+## idle selected card costs no redraws.
 ## Navigation uses the screens' own action handling, so cards default to
 ## FOCUS_NONE; focusable screens may opt in.
 
 const RAINBOW_CYCLE_SECONDS := 8.0
+const SWEEP_SECONDS := 0.8
 
 var selected := false:
 	set(value):
@@ -15,6 +19,10 @@ var selected := false:
 		selected = value
 		if changed and selected:
 			_rainbow_phase = 0.0
+			_sweep_elapsed = 0.0
+			_sweeping = true
+		elif not selected:
+			_sweeping = false
 		_refresh_state()
 
 var _caption: Label
@@ -30,6 +38,8 @@ var _hover_style: StyleBoxFlat
 var _pressed_style: StyleBoxFlat
 var _rainbow_phase := 0.0
 var _effects_enabled := true
+var _sweeping := false
+var _sweep_elapsed := 0.0
 
 
 func _init() -> void:
@@ -108,12 +118,23 @@ func _process(delta: float) -> void:
 	advance_animation(delta)
 
 
-## Advances the selection-border rainbow by `delta` seconds when active.
+## Advances the selection-border sweep by `delta` seconds. Once the short
+## sweep ends the border settles on the static accent color and processing
+## stops (no idle redraws).
 func advance_animation(delta: float) -> void:
-	if not selected or not _effects_enabled:
+	if not selected or not _effects_enabled or not _sweeping:
+		set_process(false)
 		return
-	_rainbow_phase = fposmod(_rainbow_phase + delta / RAINBOW_CYCLE_SECONDS, 1.0)
+	_sweep_elapsed += delta
+	_rainbow_phase = clampf(_sweep_elapsed / SWEEP_SECONDS, 0.0, 1.0)
+	if _sweep_elapsed >= SWEEP_SECONDS:
+		_sweeping = false
+		_refresh_state()
+		set_process(false)
+		Ui.request_redraw()
+		return
 	_apply_animation_color()
+	Ui.request_redraw()
 
 
 func _notification(what: int) -> void:
@@ -196,7 +217,7 @@ func _on_config_changed(key: String) -> void:
 
 
 func _selection_color() -> Color:
-	if not _effects_enabled:
+	if not _effects_enabled or not _sweeping:
 		return MimiPalette.ACCENT
 	return MimiPalette.rainbow(_rainbow_phase)
 
@@ -231,7 +252,7 @@ func _refresh_state() -> void:
 			dot.color = corner_color
 	_layout_ornaments()
 	if is_inside_tree():
-		set_process(active and _effects_enabled and DisplayServer.get_name() != "headless")
+		set_process(active and _sweeping and _effects_enabled and DisplayServer.get_name() != "headless")
 
 
 ## Per-frame animation path: mutate the existing stylebox resources and corner

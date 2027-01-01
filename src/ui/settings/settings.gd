@@ -544,6 +544,7 @@ func _refresh_help() -> void:
 	_help_label.clip_text = _help_single_line
 	if _help_single_line or raw.is_empty():
 		_help_label.text = raw
+		Ui.request_redraw()
 		return
 	var wrapped := TextFit.wrap_text(raw, _help_width, MimiThemeFactory.SMALL_FONT_SIZE)
 	var lines := wrapped.split("\n")
@@ -551,6 +552,7 @@ func _refresh_help() -> void:
 		_help_label.text = lines[0] + "\n" + lines[1]
 	else:
 		_help_label.text = wrapped
+	Ui.request_redraw()
 
 
 func _set_status(key: String, args: Array = [], duration_ms: int = 2600) -> void:
@@ -1168,8 +1170,7 @@ func _close_overlay(overlay: Control) -> void:
 
 
 func request_ui_redraw() -> void:
-	# Settings keeps the UI viewport in UPDATE_ALWAYS; nothing to request.
-	pass
+	Ui.request_redraw()
 
 
 # ---- misc ------------------------------------------------------------------
@@ -1178,6 +1179,7 @@ func _process(_delta: float) -> void:
 	if not _status_key.is_empty() and Time.get_ticks_msec() >= _status_until_ms:
 		_status_key = ""
 		_refresh_help()
+		request_ui_redraw()
 	if _backup_import_pending:
 		_poll_backup_import()
 	if _library_export_pending:

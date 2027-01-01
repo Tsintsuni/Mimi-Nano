@@ -161,6 +161,7 @@ func _update_install_cta() -> void:
 	if can != _install_offered:
 		_install_offered = can
 		_layout.set_installable(can)
+		Ui.request_redraw()
 
 
 func _on_install_pressed() -> void:
@@ -299,6 +300,7 @@ func _update_scroll_inertia(delta: float) -> void:
 	if _scroll_offset <= 0.0 or _scroll_offset >= _grid_max_scroll():
 		_scroll_velocity = 0.0
 	_render_grid(true)
+	Ui.request_redraw()
 
 
 func _grid_max_scroll() -> float:
@@ -629,6 +631,7 @@ func refresh_games() -> void:
 	if _games.is_empty():
 		_carousel.begin_game_refresh()
 		_reset_scroll()
+		Ui.request_redraw()
 		return
 	_render_grid(false)
 
@@ -701,6 +704,7 @@ func _render_grid(during_scroll: bool) -> void:
 			card.visible = true
 			if index == selected_index and not bool(geom.get("compact", false)):
 				_carousel.configure_favorite_badge(card, card_size, _entry_system(entry), str(entry.get("path", "")), str(entry.get("title", "")))
+	Ui.request_redraw()
 
 
 func _configure_game_card(card: CardButton, entry: Dictionary, caption_font: int) -> void:
@@ -1469,6 +1473,7 @@ func _update_clock() -> void:
 		_last_clock = now
 		if _clock_label != null:
 			_clock_label.text = now
+			Ui.request_redraw()
 
 
 func set_ui_state_for_test(field: String, value: Variant) -> void:

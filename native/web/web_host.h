@@ -104,6 +104,15 @@ unsigned mimi_core_audio_pushed_frames(void);
 unsigned mimi_core_audio_dropped_frames(void);
 void mimi_core_audio_clear(void);
 
+// ---- cheats (libretro retro_cheat_reset / retro_cheat_set) -----------------
+
+// Removes every cheat currently active in the core.
+void mimi_core_cheat_reset(void);
+// Enables one cheat code (plain UTF-8 text, e.g. Game Genie / GameShark /
+// Pro Action Replay depending on the core). Call reset first, then set each
+// enabled code with increasing index (0..N-1, 0 <= enabled <= 1).
+void mimi_core_cheat_set(int index, int enabled, const char *code);
+
 // ---- save states ----------------------------------------------------------
 
 size_t mimi_core_serialize_size(void);

@@ -33,7 +33,7 @@ var _options_cached := false
 var _session_core_path := ""
 
 
-func start_session(core_path: String, rom_path: String, display_node: TextureRect, audio_node: AudioStreamPlayer, extra_options: Dictionary = {}) -> int:
+func start_session(core_path: String, rom_path: String, display_node: TextureRect, audio_node: AudioStreamPlayer, extra_options: Dictionary = {}, cheat_codes: PackedStringArray = PackedStringArray()) -> int:
 	_display = display_node
 	_audio_player = audio_node
 	playtime = 0.0
@@ -70,6 +70,9 @@ func start_session(core_path: String, rom_path: String, display_node: TextureRec
 	if recommended_rewind > rewind_bytes:
 		rewind_bytes = recommended_rewind
 	host.set_rewind_budget_bytes(rewind_bytes)
+	# Enabled cheat codes for this game are applied before frame 0 (workers
+	# reset and set each code after the core loads the ROM).
+	host.apply_cheats(cheat_codes)
 	var content_key := ""
 	if rom_path.begins_with("rom://"):
 		content_key = rom_path.substr("rom://".length())

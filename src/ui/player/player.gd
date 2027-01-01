@@ -19,6 +19,8 @@ const ConfirmModal = preload("res://src/ui/components/confirm_modal.gd")
 const CoreOptionsPanel = preload("res://src/ui/components/core_options_panel.gd")
 const ShaderPanel = preload("res://src/ui/components/shader_panel.gd")
 const OptionPickerSheet = preload("res://src/ui/components/option_picker_sheet.gd")
+const CheatsPanel = preload("res://src/ui/components/cheats_panel.gd")
+const CheatModel = preload("res://src/ui/models/cheat_model.gd")
 const ControllerBindings = preload("res://src/ui/models/controller_bindings.gd")
 const FlashGuard = preload("res://src/ui/models/flash_guard.gd")
 const GameKey = preload("res://src/ui/models/game_key.gd")
@@ -54,6 +56,9 @@ var _gallery: Control
 var _rewind_panel: Control
 var _core_options_panel: Control
 var _shader_panel: Control
+var _cheats_panel: Control
+var _cheat_key := ""
+var _cheat_title := ""
 var _confirm_modal: Control
 var _onboarding_label: Label
 var _core_message_label: Label
@@ -125,10 +130,10 @@ func _request_ui_redraw() -> void:
 		ui_redraw_sink.call()
 
 
-## App keeps the UI SubViewport on UPDATE_ALWAYS while interactive Player
-## modals are open; loading/static gameplay uses request-driven UPDATE_ONCE.
+## The UI is fully request-driven (input watcher, focus changes, explicit
+## requests on every state change); nothing in Player animates continuously.
 func needs_continuous_ui_redraw() -> bool:
-	return _is_any_modal_visible()
+	return false
 
 
 func wants_ui_redraw_for_input(event: InputEvent) -> bool:
@@ -155,6 +160,8 @@ func _ready() -> void:
 		_stem = rom_path.get_file().get_basename()
 	_state_store = StateStore.new(rom_path, system_name, _stem)
 	_game_key = GameKey.make(system_name, rom_path)
+	_cheat_key = CheatModel.game_key_for_path(rom_path, _game_key)
+	_cheat_title = _stem
 	var W := WebHost
 	_joy_actions = {
 		"mimi_b": W.RETRO_JOYPAD_B,
@@ -245,7 +252,8 @@ func _ready() -> void:
 		_build_secondary_components()
 		return
 	_launch.begin(rom_path, core_path)
-	var err: int = _bridge.start_session(core_path, rom_path, display, audio_player, {})
+	var cheat_codes: PackedStringArray = CheatModel.enabled_codes(Config.get_cheat_entries(_cheat_key))
+	var err: int = _bridge.start_session(core_path, rom_path, display, audio_player, {}, cheat_codes)
 	host = _bridge.host
 	_host_started = true
 	_resume_load_pending = resume_on_load and Config.get_quick_resume() and _state_store.has_resume_state()
@@ -264,6 +272,7 @@ func _build_secondary_components() -> void:
 	_build_rewind_panel()
 	_build_core_options_panel()
 	_build_shader_panel()
+	_build_cheats_panel()
 	_build_confirm_modal()
 	_update_pause_capabilities({})
 	_update_touch_gamepad()
@@ -399,6 +408,7 @@ func _has_open_subpanel() -> bool:
 		or (_rewind_panel != null and _rewind_panel.visible)
 		or (_core_options_panel != null and _core_options_panel.visible)
 		or (_shader_panel != null and _shader_panel.visible)
+		or (_cheats_panel != null and _cheats_panel.visible)
 	)
 
 
@@ -436,6 +446,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if _core_options_panel != null and _core_options_panel.visible:
 		if _core_options_panel.handle_input(event):
+			get_viewport().set_input_as_handled()
+		return
+	if _cheats_panel != null and _cheats_panel.visible:
+		if _cheats_panel.call("handle_input", event):
 			get_viewport().set_input_as_handled()
 		return
 	if _gallery != null and _gallery.visible:
@@ -493,6 +507,9 @@ func request_back() -> bool:
 		return true
 	if _core_options_panel != null and _core_options_panel.visible:
 		_core_options_panel.handle_input(_back_event())
+		return true
+	if _cheats_panel != null and _cheats_panel.visible:
+		_cheats_panel.call("request_back")
 		return true
 	if _gallery != null and _gallery.visible:
 		_gallery.close()
@@ -663,6 +680,7 @@ func _build_pause_menu() -> void:
 	_pause_menu.exit_requested.connect(exit_to_library)
 	_pause_menu.core_settings_requested.connect(_open_core_settings_panel)
 	_pause_menu.shaders_requested.connect(_open_shader_panel)
+	_pause_menu.cheats_requested.connect(_open_cheats_panel)
 	_pause_menu.fast_forward_toggled.connect(_on_fast_forward_toggled)
 	_pause_menu.set_capabilities({}, core_path)
 
@@ -696,6 +714,14 @@ func _build_shader_panel() -> void:
 	add_child(_shader_panel)
 	_shader_panel.closed.connect(_on_shader_panel_closed)
 	_shader_panel.profile_changed.connect(_on_shader_profile_changed)
+
+
+func _build_cheats_panel() -> void:
+	_cheats_panel = CheatsPanel.new()
+	_cheats_panel.name = "CheatsPanel"
+	add_child(_cheats_panel)
+	_cheats_panel.closed.connect(_on_cheats_closed)
+	_cheats_panel.profile_changed.connect(_on_cheats_profile_changed)
 
 
 func _build_confirm_modal() -> void:
@@ -998,6 +1024,8 @@ func _close_overlay() -> void:
 		_shader_panel.close()
 	if _core_options_panel != null and _core_options_panel.visible:
 		_core_options_panel.close()
+	if _cheats_panel != null and _cheats_panel.visible:
+		_cheats_panel.close()
 	if _pause_menu != null:
 		_pause_menu.hide_menu()
 	_hidden_auto_paused = false
@@ -1071,6 +1099,28 @@ func _on_shader_panel_closed() -> void:
 	_pause_menu.open()
 	_pause_menu.focus_action("shaders")
 	_update_touch_gamepad()
+
+
+func _open_cheats_panel() -> void:
+	if _pause_menu == null or host == null:
+		return
+	_pause_menu.hide_menu()
+	_cheats_panel.open(_cheat_key, _cheat_title, _pause_menu)
+	_update_touch_gamepad()
+
+
+func _on_cheats_closed() -> void:
+	if _pause_menu == null:
+		return
+	_pause_menu.open()
+	_pause_menu.focus_action("cheats")
+	_update_touch_gamepad()
+
+
+func _on_cheats_profile_changed(entries: Array) -> void:
+	if host != null:
+		host.apply_cheats(CheatModel.enabled_codes(entries))
+	_request_ui_redraw()
 
 
 func _on_shader_profile_changed(profile: Dictionary, guard_mode: String) -> void:
@@ -1190,6 +1240,8 @@ func _exit_to_library_now() -> void:
 		_shader_panel.close()
 	if _core_options_panel != null and _core_options_panel.visible:
 		_core_options_panel.close()
+	if _cheats_panel != null and _cheats_panel.visible:
+		_cheats_panel.close()
 	if _pause_menu != null:
 		_pause_menu.hide_menu()
 	if _start_error != null:
@@ -1213,6 +1265,7 @@ func _is_any_modal_visible() -> bool:
 		or (_rewind_panel != null and _rewind_panel.visible)
 		or (_core_options_panel != null and _core_options_panel.visible)
 		or (_shader_panel != null and _shader_panel.visible)
+		or (_cheats_panel != null and _cheats_panel.visible)
 		or (_confirm_modal != null and _confirm_modal.visible)
 		or (_start_error != null and _start_error.visible)
 	)
@@ -1485,7 +1538,7 @@ func get_debug_summary() -> Dictionary:
 	if _pause_menu != null:
 		var pst: Dictionary = _pause_menu.call("get_ui_state")
 		var pbtns: Array = pst.get("buttons", [])
-		var ids := ["resume", "gallery", "rewind", "shaders", "core_settings", "fast_forward", "reset", "exit"]
+		var ids := ["resume", "gallery", "rewind", "shaders", "core_settings", "cheats", "fast_forward", "reset", "exit"]
 		pause_buttons = _rect_list(pbtns, ids)
 	var confirm_info := {}
 	for modal: Variant in [_confirm_modal, _start_error]:
@@ -1551,7 +1604,88 @@ func get_debug_summary() -> Dictionary:
 			[sst.get("reset_button", null), sst.get("close_button", null)],
 			["reset", "close"]
 		)
+	var cheat_entries_debug: Array = []
+	for raw_entry: Variant in Config.get_cheat_entries(_cheat_key):
+		if raw_entry is Dictionary:
+			var entry: Dictionary = raw_entry
+			cheat_entries_debug.append({
+				"name": str(entry.get("name", "")),
+				"code": str(entry.get("code", "")),
+				"enabled": bool(entry.get("enabled", false)),
+			})
+	var cheat_toggle_buttons: Array = []
+	var cheat_remove_buttons: Array = []
+	var cheat_action_buttons: Array = []
+	var cheat_add_buttons: Array = []
+	var cheat_add_open := false
+	var cheat_keyboard_open := false
+	var cheat_status := ""
+	var cheat_dialog_status := ""
+	var cheat_name := ""
+	var cheat_code := ""
+	var cheat_title_text := ""
+	var cheat_toggle_labels: Array = []
+	var cheat_import_text := ""
+	var cheat_add_text := ""
+	var cheat_name_text := ""
+	var cheat_code_text := ""
+	var cheat_keyboard: Dictionary = {}
+	if _cheats_panel != null and _cheats_panel.visible:
+		var chst: Dictionary = _cheats_panel.call("get_ui_state")
+		var toggles: Array = chst.get("toggle_buttons", [])
+		var removes: Array = chst.get("remove_buttons", [])
+		var toggle_ids: Array = []
+		var remove_ids: Array = []
+		for i in toggles.size():
+			toggle_ids.append(str(i))
+			remove_ids.append(str(i))
+		cheat_toggle_buttons = _rect_list(toggles, toggle_ids)
+		cheat_remove_buttons = _rect_list(removes, remove_ids)
+		cheat_action_buttons = _rect_list(
+			[chst.get("import_button", null), chst.get("add_button", null), chst.get("close_button", null)],
+			["import", "add", "close"]
+		)
+		cheat_add_open = bool(chst.get("add_open", false))
+		cheat_keyboard_open = bool(chst.get("keyboard_open", false))
+		cheat_status = str(chst.get("status_key", ""))
+		cheat_dialog_status = str((chst.get("dialog_status", null) as Label).text) if chst.get("dialog_status", null) is Label else ""
+		cheat_name = str(chst.get("add_name", ""))
+		cheat_code = str(chst.get("add_code", ""))
+		cheat_title_text = str(chst.get("title_text", ""))
+		cheat_toggle_labels = chst.get("toggle_labels", [])
+		cheat_import_text = str(chst.get("import_text", ""))
+		cheat_add_text = str(chst.get("add_text", ""))
+		cheat_name_text = str(chst.get("name_text", ""))
+		cheat_code_text = str(chst.get("code_text", ""))
+		if cheat_keyboard_open:
+			var kb: Variant = _cheats_panel.call("keyboard_debug")
+			if kb is Dictionary:
+				cheat_keyboard = kb
+		if cheat_add_open:
+			cheat_add_buttons = _rect_list(
+				[chst.get("name_button", null), chst.get("code_button", null), chst.get("save_button", null), chst.get("cancel_button", null)],
+				["name", "code", "save", "cancel"]
+			)
 	return {
+		"cheat_entries": cheat_entries_debug,
+		"cheats_panel_open": _cheats_panel != null and _cheats_panel.visible,
+		"cheat_toggle_buttons": cheat_toggle_buttons,
+		"cheat_remove_buttons": cheat_remove_buttons,
+		"cheat_action_buttons": cheat_action_buttons,
+		"cheat_add_open": cheat_add_open,
+		"cheat_keyboard_open": cheat_keyboard_open,
+		"cheat_add_buttons": cheat_add_buttons,
+		"cheat_status": cheat_status,
+		"cheat_dialog_status": cheat_dialog_status,
+		"cheat_name": cheat_name,
+		"cheat_code": cheat_code,
+		"cheat_title_text": cheat_title_text,
+		"cheat_toggle_labels": cheat_toggle_labels,
+		"cheat_import_text": cheat_import_text,
+		"cheat_add_text": cheat_add_text,
+		"cheat_name_text": cheat_name_text,
+		"cheat_code_text": cheat_code_text,
+		"cheat_keyboard": cheat_keyboard,
 		"gallery_confirm": gallery_confirm,
 		"pause_buttons": pause_buttons,
 		"gallery_buttons": gallery_buttons,
@@ -1638,6 +1772,7 @@ func get_ui_state() -> Dictionary:
 		"rewind_panel": _rewind_panel,
 		"core_options_panel": _core_options_panel,
 		"shader_panel": _shader_panel,
+		"cheats_panel": _cheats_panel,
 		"confirm_modal": _confirm_modal,
 		"touch_gamepad": _touch_gamepad,
 		"start_error": _start_error,

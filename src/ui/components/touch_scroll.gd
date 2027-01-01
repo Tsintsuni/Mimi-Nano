@@ -53,7 +53,7 @@ func _init() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	focus_mode = Control.FOCUS_NONE
-	set_process(true)
+	set_process(false)
 
 
 func _ready() -> void:
@@ -68,6 +68,14 @@ func _ready() -> void:
 func _on_gui_focus_changed(node: Control) -> void:
 	if node != null and is_instance_valid(node) and node.is_inside_tree():
 		_last_focus = node
+	request_redraw()
+
+
+## Repaints the scroll cue and asks App for one UI SubViewport frame (a bare
+## queue_redraw() is not rendered while the UI is on UPDATE_DISABLED).
+func request_redraw() -> void:
+	queue_redraw()
+	Ui.request_redraw()
 
 
 ## Call before add_child. `p_scroll` may be null for a tap-only control.
@@ -138,8 +146,14 @@ func _apply_scroll() -> void:
 	scroll.scroll_vertical = int(round(_scroll_pos))
 
 
+func _wake_process() -> void:
+	if not is_processing():
+		set_process(true)
+
+
 func _process(delta: float) -> void:
 	if scroll == null or not is_instance_valid(scroll):
+		set_process(false)
 		return
 	if _dragging:
 		return
@@ -149,12 +163,16 @@ func _process(delta: float) -> void:
 		_velocity = float(step["velocity"])
 		_apply_scroll()
 		_last_interaction_ms = Time.get_ticks_msec()
-		queue_redraw()
+		request_redraw()
 	elif _velocity != 0.0:
 		_velocity = 0.0
-		queue_redraw()
-	elif Time.get_ticks_msec() - _last_interaction_ms < 1000:
-		queue_redraw()
+		request_redraw()
+	elif Time.get_ticks_msec() - _last_interaction_ms < 1050:
+		request_redraw()
+	else:
+		# Idle: release the cue back to its inactive color once, then sleep.
+		request_redraw()
+		set_process(false)
 
 
 func _draw() -> void:
@@ -232,6 +250,8 @@ func _on_touch_down(index: int, position: Vector2) -> void:
 	if _focus_before == null:
 		_focus_before = _last_focus
 	_last_interaction_ms = _last_t
+	_wake_process()
+	request_redraw()
 	get_viewport().set_input_as_handled()
 
 
@@ -263,7 +283,7 @@ func _on_touch_drag(drag: InputEventScreenDrag) -> void:
 					if callback.is_valid():
 						callback.call_deferred()
 					get_viewport().set_input_as_handled()
-					queue_redraw()
+					request_redraw()
 					return
 				get_viewport().set_input_as_handled()
 				return
@@ -305,7 +325,7 @@ func _on_touch_drag(drag: InputEventScreenDrag) -> void:
 		_velocity = TouchGesture.smoothed_velocity(_velocity, dy, dt)
 		_apply_scroll()
 		_last_interaction_ms = now
-		queue_redraw()
+		request_redraw()
 	get_viewport().set_input_as_handled()
 
 
@@ -322,8 +342,8 @@ func _on_touch_up(index: int, _position: Vector2) -> void:
 		_last_interaction_ms = now_up
 		if _velocity == 0.0:
 			_scroll_pos = float(scroll.scroll_vertical) if scroll != null and is_instance_valid(scroll) else _scroll_pos
-		else:
-			queue_redraw()
+		_wake_process()
+		request_redraw()
 		_restore_focus_after_drag()
 		_reset_gesture()
 		return
@@ -404,7 +424,8 @@ func _activate_control(control: Control) -> void:
 	else:
 		button.pressed.emit()
 	_last_interaction_ms = Time.get_ticks_msec()
-	queue_redraw()
+	_wake_process()
+	request_redraw()
 
 
 ## Debug/testing snapshot.

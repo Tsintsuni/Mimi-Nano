@@ -796,6 +796,20 @@ MIMI_EXPORT void mimi_core_reset(void) {
 	retro_reset();
 }
 
+// Removes every active cheat from the core (libretro retro_cheat_reset).
+MIMI_EXPORT void mimi_core_cheat_reset(void) {
+	if (!g_loaded) return;
+	retro_cheat_reset();
+}
+
+// Enables one cheat (libretro retro_cheat_set). Callers reset first and then
+// set each enabled code in order (index 0..N-1); codes are UTF-8 text.
+MIMI_EXPORT void mimi_core_cheat_set(int index, int enabled, const char *code) {
+	if (!g_loaded || code == nullptr || code[0] == '\0') return;
+	const unsigned slot = index < 0 ? 0u : static_cast<unsigned>(index);
+	retro_cheat_set(slot, enabled != 0, code);
+}
+
 MIMI_EXPORT void mimi_core_set_language(const char *locale) {
 	g_locale = locale != nullptr ? locale : "en";
 }

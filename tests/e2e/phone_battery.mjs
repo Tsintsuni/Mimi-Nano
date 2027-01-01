@@ -82,6 +82,17 @@ async function main() {
 		await page.evaluate(async (b64) => { await window.__mimiTest.seedRom(b64, "Phone Battery Clock.gb"); }, rtcRom);
 		await waitPhone(page, (s) => s.library_count === 1, 15000, "seeded RTC GB");
 
+		// ---- Home idle: on-demand UI redraws stop (Follow-up 39) -----------
+		await sleep(2400); // selection sweep + layout settle
+		const h1 = await evalSnap(page);
+		const homeCpu = chromeCpu();
+		await sleep(2200);
+		const h2 = await evalSnap(page);
+		const homeUi = Number(h2.ui_once_count) - Number(h1.ui_once_count);
+		console.log("  home idle/2.2s: ui_once=" + homeUi + " continuous=" + h2.ui_continuous + " continuous_frames=" + (Number(h2.ui_continuous_frames) - Number(h1.ui_continuous_frames)) + " chromeCpu%=" + homeCpu.total + " (" + homeCpu.procs.slice(0, 3).join(",") + ")");
+		check(h2.ui_continuous === false && homeUi <= 2, "Home idle stops repainting the UI on the phone (delta=" + homeUi + ", clock tolerance)");
+		check(Number(h2.ui_continuous_frames) - Number(h1.ui_continuous_frames) === 0, "Home runs no continuous UI frames while idle on the phone");
+
 		// Home -> SYSTEMS -> Game Boy -> the single game tile.
 		snap = await evalSnap(page);
 		if (snap.ui.tab !== 0) {
@@ -121,6 +132,20 @@ async function main() {
 		check(frames >= 100, "frames presented while playing (" + frames + " in 3 s)");
 		check(ticks > 0 && ticks <= frames * 3 + 20, "worker ticks track the frame deadline, not a ~1000/s poll (" + ticks + " ticks for " + frames + " frames)");
 		check(logPolls >= 2 && logPolls <= 10, "log polling at ~2-3 Hz while playing (" + logPolls + " in 3 s)");
+		const playUi = Number(r2.ui_once_count) - Number(r1.ui_once_count);
+		console.log("  playing UI/3s: ui_once=" + playUi + " continuous=" + r2.ui_continuous + " ui_update_mode=" + r2.ui_update_mode);
+		check(r2.ui_continuous === false && playUi <= 3, "play UI is request-driven on the phone (ui_once delta=" + playUi + ")");
+
+		// After the onboarding hint expires (360 frames) gameplay UI is static.
+		await sleep(4000);
+		const g1 = await evalSnap(page);
+		const gCpu = chromeCpu();
+		await sleep(2500);
+		const g2 = await evalSnap(page);
+		const idleUi = Number(g2.ui_once_count) - Number(g1.ui_once_count);
+		console.log("  playing idle/2.5s: ui_once=" + idleUi + " continuous=" + g2.ui_continuous + " ui_update_mode=" + g2.ui_update_mode + " chromeCpu%=" + gCpu.total + " (" + gCpu.procs.slice(0, 4).join(",") + ")");
+		check(g2.ui_continuous === false && Number(g2.ui_update_mode) === 0, "gameplay UI SubViewport is UPDATE_DISABLED while playing on the phone");
+		check(idleUi <= 1, "gameplay does not repaint the UI while idle on the phone (delta=" + idleUi + ")");
 
 		// ---- Paused via Android back: worker must sleep --------------------
 		adbKey(4); // system back pauses the game
@@ -139,6 +164,14 @@ async function main() {
 		check(pTicks === 0, "worker frame-timer ticks stop completely while paused (" + pTicks + " in 3 s)");
 		check(pLogs === 0, "worker log polling stops while paused (" + pLogs + " in 3 s)");
 		check(pFrames <= 1, "no frames presented while paused (" + pFrames + ")");
+		const pauseUi = Number(p2.ui_once_count) - Number(p1.ui_once_count);
+		const pauseContinuous = Number(p2.ui_continuous_frames) - Number(p1.ui_continuous_frames);
+		console.log("  paused UI/3s: ui_once=" + pauseUi + " continuous=" + p2.ui_continuous + " continuous_frames=" + pauseContinuous + " ui_update_mode=" + p2.ui_update_mode + " chromeCpu%=" + cpuP2.total + " (" + cpuP2.procs.slice(0, 4).join(",") + ")");
+		check(pauseUi === 0 && pauseContinuous === 0 && p2.ui_continuous === false, "paused UI does not repaint or run continuous frames on the phone (" + pauseUi + "/" + pauseContinuous + ")");
+		check(Number(p2.ui_update_mode) === 0, "paused UI SubViewport is UPDATE_DISABLED on the phone");
+		if (cpuP2.total !== null && gCpu.total !== null) {
+			console.log("  CPU comparison: playing=" + gCpu.total + "% paused=" + cpuP2.total + "%");
+		}
 
 		// ---- Resume: worker wakes up again --------------------------------
 		adbKey(4);

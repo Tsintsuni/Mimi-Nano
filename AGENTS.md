@@ -48,8 +48,9 @@ Target Android device: Motorola moto g34 5G (`fogos`), Android 17 / Chrome 159,
 - Core downloader/updates, `core_manifest.json`, signatures, BIOS/firmware
   checker/importer, game add-ons (DLC/updates), disc/PS2/PS3/Vita/Wii/Wii U
   handling, console core picker, per-console core selection, Wii controller
-  panel, Cemu screen-layout panel, cheats, box art (local or online), physical
+  panel, Cemu screen-layout panel, box art (local or online), physical
   folder scanning/file explorer, favorites folders/organizer, and EXIT APP.
+  (Per-game libretro cheats were added in Follow-up 39; see section 11.)
 - Desktop-only networking features, multitap, retro achievements, netplay.
 
 When something is not listed as in scope, it is out of scope. Ask the user
@@ -335,7 +336,7 @@ Lifecycle / config:
   `is_fast_forward() -> bool`
 - `get_status() -> Dictionary` - include at least:
   `running`, `paused`, `fast_forward`, `frame_rate`, `capabilities`
-  (`{save_states, rewind, cheats=false, disk_control=false, fast_forward=true}`),
+  (`{save_states, rewind, cheats=true, disk_control=false, fast_forward=true}`),
   `geometry`, `sample_rate`, `width`, `height`, `frames`, `fps`,
   `audio_buffered_frames`, `audio_dropped_frames`, `audio_pushed_frames`,
   `rewind_entries`, `rewind_total_bytes`, `rewind_checkpoint_only=false`,
@@ -430,9 +431,17 @@ Frame metric:
   message so the bridge delay queue keeps metric and video aligned).
   `reset_flash_metric()` clears the cache and sends worker `flash_reset`.
 
-Stubs required because copied Player/SessionBridge code still calls them:
-- `apply_cheats(codes: PackedStringArray)` no-op; `supports_cheats() -> bool`
-  false; `has_disk_control() -> bool` false; `get_disk_control_info() -> {}`;
+Cheats (Follow-up 39; all four cores implement `retro_cheat_set/reset`):
+- `apply_cheats(codes: PackedStringArray)` - strips/dedupes to 128 non-empty
+  codes; before the session is ready they are buffered and sent as `cheats` in
+  the `start` message; once running, posts `cheats_apply {codes}`. The worker
+  resets then sets each code in order (and re-applies after reset, state load
+  and rewind load).
+- `supports_cheats() -> bool` - true; `capabilities.cheats` is true once the
+  worker reports it.
+
+Other stubs required because copied Player/SessionBridge code still calls them:
+- `has_disk_control() -> bool` false; `get_disk_control_info() -> {}`;
   `disk_set_index(index) -> Error` / `disk_set_ejected(ejected) -> Error`
   return `ERR_UNAVAILABLE`; `read_memory_region(region) -> PackedByteArray`
   empty; `flush_save_ram()` as above.
@@ -741,8 +750,9 @@ references to dropped features):
 - `src/ui/models/`: keep and adapt `controller_bindings.gd`, `flash_guard.gd`,
   `game_geometry.gd`, `game_key.gd`, `keyboard_model.gd`, `nav_repeat.gd`,
   `recent_games.gd`, `favorite_games.gd`, `screen_fit.gd`,
-  `shader_library.gd`, `text_fit.gd`. Drop models for removed features
-  (`azahar_data`, `cemu_title`, `cheat_model`, `disc_image`,
+  `shader_library.gd`, `text_fit.gd`. `cheat_model.gd` is a trimmed
+  retro-only model added in Follow-up 39 (see section 11). Drop models for
+  removed features (`azahar_data`, `cemu_title`, `disc_image`,
   `favorite_folders`, `file_explorer_model`, `game_art`, `ps3_package`,
   `screen_layout`, `vita_sfo`, `wii_controller_profile`).
 - `src/ui/app.gd/.tscn`, `src/ui/home/*`, `src/ui/player/*` (player.gd,
@@ -753,9 +763,9 @@ references to dropped features):
   import), `src/ui/components/*` (card_button, action_hints, choice_row,
   mimi_modal, confirm_modal, path_field, virtual_keyboard, touch_gamepad,
   pixel_backdrop, screen_wipe, option_row, core_options_panel, shader_panel,
-  sfx_feedback, folder_icon? only if used; drop cheats_panel, disc_panel,
-  players_panel, screen_layout_panel, wii_controller_panel, file_explorer,
-  favorite_organizer).
+  sfx_feedback, folder_icon? only if used; Nano has its own `cheats_panel.gd`
+  from Follow-up 39; drop disc_panel, players_panel, screen_layout_panel,
+  wii_controller_panel, file_explorer, favorite_organizer).
 - Shaders `.gdshader` used by `game_post_process.gd`/`shader_library.gd`.
 
 Every deleted/renamed symbol must be checked: run `--headless --import` and
@@ -770,7 +780,7 @@ cores/systems, trimmed from Mimi:
   `["NES"]`), `snes9x` (base `snes9x_libretro`, `["SNES"]`), `mgba` (base
   `mgba_libretro`, `["Game Boy Advance"]`), `gambatte` (base
   `gambatte_libretro`, `["Game Boy"]`). All: `firmware: "none"`,
-  `hw: []`, `save_states: true`, `rewind: true`, `cheats: false`,
+  `hw: []`, `save_states: true`, `rewind: true`, `cheats: true`,
   `disk_control: false`. No alternates. No recommended options unless proven
   needed (document any).
 - Systems: `"Game Boy"` -> `gb,gba`? **No:** `"Game Boy"` extensions
@@ -1600,3 +1610,85 @@ video delay 234.2 ms, residual 20 ms), `phone_responsive` 35/35,
 - **Back guard fix:** disabling the guard defers `history.back()` one tick (30 ms) so a guard re-armed in the same frame (Home sheet closes and launches the game) keeps the sentinel; the popstate from our own step-back is counted and ignored (`pendingSilentBacks`). Prevents a stale back request pausing a just-launched game and stray history navigation.
 - **Worker wakeups / battery:** pacing schedules one timer timed to the next frame deadline (`scheduleTick(delay)`), replacing the 1 ms poll; while paused neither the frame timer nor the log-poll interval runs (the worker sleeps until messages arrive); `unpause`, `set_fast_forward`, `rewind_start`, state loads and `start` wake it. Diagnostics `stats {ticks, logPolls}` posted once per second while awake; snapshot keys `worker_tick_count`, `worker_log_poll_count`.
 - **Tests:** `tests/web/node/rtc_test.mjs` (6 checks), `tests/e2e/features_flow.mjs`, `tests/e2e/library_portability.mjs`, headless run_tests additions (rewind/latency/quick-resume config, per-game precedence, es_MX table, SaveBackup RTC, LibraryBackup model, resume files). `acceptQuickResumeIfShown()` in `tests/e2e/lib.mjs` accepts the sheet in older suites; Settings row index assumptions updated (controller_mapping 15, core_options 14, add_games 17, manage_games 18, install 23).
+
+## Follow-up 39 - on-demand UI SubViewport redraw and per-game cheats (2026-12-31)
+
+- **On-demand UI redraw (battery):** the UI SubViewport is request-driven.
+  `Ui.redraw_sink` is set by App to `App.request_ui_redraw()`; every node
+  calls `Ui.request_redraw()` (plus its own `queue_redraw()` when custom
+  drawn). `App._process_ui_gating()` renders `UPDATE_ONCE` per request,
+  `UPDATE_ALWAYS` only while `ScreenWipe` is visible or a screen's
+  `needs_continuous_ui_redraw()` returns true (none do today), and
+  `UPDATE_DISABLED` at rest. `src/ui/components/ui_input_watcher.gd` is the
+  last child of the UI SubViewport and requests a repaint for every input
+  event (never consumes it); App also requests on config/locale/library/
+  focus/window changes and when a bridge back request is handled. Explicit
+  requests cover timer/animation paths: `TouchScroll` (drag, fling, 1 s cue
+  fade, then `set_process(false)` and one inactive-cue repaint),
+  `CardButton` (selection plays a 0.8 s rainbow sweep then settles on static
+  `MimiPalette.ACCENT`, process off), Home (clock change, grid scroll
+  inertia, install CTA change), Settings (`request_ui_redraw()` is now
+  `Ui.request_redraw()`, help/status expiry, backup/library/import polls),
+  ControllerSettings capture timeout, SaveGallery pending save and
+  RewindCarousel timeline polls, Player launch/onboarding/core message.
+  Debug state adds `ui_update_mode`, `ui_continuous`,
+  `ui_continuous_frames`, `ui_once_count`, `ui_redraw_requests`. No change to
+  the window-resolution GameSurface/post-process path.
+- **Cheat C API / worker:** `native/web/web_host.cpp` exports
+  `mimi_core_cheat_reset()` (libretro `retro_cheat_reset`) and
+  `mimi_core_cheat_set(index, enabled, code)` (`retro_cheat_set`); both are
+  on the exported function list in `scripts/build_cores.sh` and all four
+  modules were rebuilt with emsdk 3.1.46. Worker `start` accepts `cheats`
+  (enabled code strings, <=128) and a new `cheats_apply {codes}` message runs
+  reset + set for each non-empty code in order (works with cores that ignore
+  the per-index enabled flag); cheats are re-applied after `reset`,
+  `unserialize` and `rewind_load`. Worker replies
+  `cheats_applied {count, supported}`; `started.capabilities.cheats` is true
+  when both exports exist. Bridge `startSession` forwards `cheats`,
+  session snapshot/state expose `cheats_applied` and `cheats_supported`.
+  `WebHost.apply_cheats(codes)` sanitizes/caps to 128 codes, buffers before
+  the session is ready (sent with `start` via `SessionBridge.start_session`
+  `cheat_codes`), and posts `cheats_apply` live once running;
+  `supports_cheats()` is true and UI capabilities report `cheats: true`.
+- **Cheat files / persistence:** `web/mimi_bridge.js` adds a hidden `.cht`
+  file input (`data-mimi-cheat-input`, `accept="*/*"` for Android
+  DocumentsUI, max 256 KiB UTF-8) with `pickCheatFile()`,
+  `cheatImportStatus()`, `takeCheatText()`, `cheatImportDiscard()` (errors
+  `cancelled`, `too_large`, `empty`, `read_failed`); parsing stays in
+  GDScript. `src/ui/models/cheat_model.gd` is a pure retro-only model:
+  entries `{name, code, enabled}`, `MAX_ENTRIES=128`,
+  `MAX_CODE_LENGTH=8192`, `sanitize_entry/profile/map`,
+  `add_entry/toggle_entry/remove_entry/merge_entries`, `enabled_codes`,
+  `has_enabled`, `parse_cht` (RetroArch `cheats=N`, `cheatN_desc/code/enable`,
+  unquote, `\n` unescape), `game_key_for_path` (ROM id after `rom://`).
+  `Config.cheats` = `{ "<romSha256>": { "entries": [...] } }` (sanitized,
+  empty profiles dropped); `Config.get_cheats/get_cheat_entries/set_cheats/
+  clear_cheats`; `Library.delete_game` clears the game's profile.
+- **Cheats UI:** `src/ui/components/cheats_panel.gd` (open/close/
+  request_back/handle_input/profile_changed/closed) is opened from the pause
+  menu row id `cheats` ("Trucos", placed after `core_settings`, so the pause
+  menu has 9 actions). Rows are `name: On/Off` toggle + Remove; actions are
+  Import `.cht`, Add cheat, Close; Add opens a dialog with Name (optional)
+  and Code fields backed by `VirtualKeyboard`, with validation errors
+  (empty/duplicate/full). It uses `TouchScroll` (blockers: dialog, keyboard),
+  responds to `Ui.changed`, keeps gamepad/keyboard focus, and commits every
+  change to `Config` immediately; `profile_changed(entries)` makes Player
+  call `host.apply_cheats(CheatModel.enabled_codes(entries))` live.
+  Player loads enabled codes before `start_session`, includes the panel in
+  modal/subpanel/back/close handling, and closes it on exit. Debug:
+  `ui.cheat_entries`, `cheats_panel_open`, `cheat_toggle_buttons`,
+  `cheat_remove_buttons`, `cheat_action_buttons`, `cheat_add_open`,
+  `cheat_keyboard_open`, `cheat_add_buttons`, `cheat_status`,
+  `cheat_dialog_status`, `cheat_name`, `cheat_code`, `cheat_title_text`,
+  `cheat_toggle_labels`, `cheat_import_text`, `cheat_add_text`,
+  `cheat_name_text`, `cheat_code_text`; App `panel` = `cheats`. 25 new
+  `player.cheats`/`cheat.*` keys in `src/i18n/strings.csv` (en + es_MX).
+- **Tests:** headless `_test_cheats` (CheatModel + Config) in
+  `tests/run_tests.gd`; Node `tests/web/node/cheat_test.mjs` (18 checks:
+  exports present, cheat calls don't crash, frames continue on Gambatte and
+  mGBA); E2E `tests/e2e/ui_redraw.mjs`, `tests/e2e/cheats_flow.mjs`; phone
+  `tests/e2e/phone_battery.mjs` extended with idle/playing/paused UI redraw
+  and CPU checks and new `tests/e2e/phone_cheats.mjs` (touch add/toggle/
+  remove, real DocumentsUI `.cht` import, Android back layers, persistence).
+  `scripts/test_all.ps1` runs `cheat_test.mjs`, `ui_redraw.mjs` and
+  `cheats_flow.mjs`. Existing pause-menu tests updated for 9 buttons.

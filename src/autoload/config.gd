@@ -13,6 +13,7 @@ const RecentGames = preload("res://src/ui/models/recent_games.gd")
 const FavoriteGames = preload("res://src/ui/models/favorite_games.gd")
 const ShaderLibrary = preload("res://src/ui/models/shader_library.gd")
 const FlashGuard = preload("res://src/ui/models/flash_guard.gd")
+const CheatModel = preload("res://src/ui/models/cheat_model.gd")
 const Storage = preload("res://src/core/storage.gd")
 
 const CONFIG_PATH := "user://config.json"
@@ -66,6 +67,7 @@ const DEFAULTS := {
 	"shader_default": {},
 	"shader_profiles": {},
 	"flash_guard": "standard",
+	"cheats": {},
 }
 
 var data: Dictionary = {}
@@ -462,6 +464,8 @@ func _validate(key: String, value: Variant) -> Variant:
 			return ShaderLibrary.sanitize_profiles_map(value)
 		"flash_guard":
 			return FlashGuard.sanitize_mode(value)
+		"cheats":
+			return CheatModel.sanitize_map(value)
 	return DEFAULTS.get(key)
 
 
@@ -506,6 +510,38 @@ func sanitize_game_core_options(value: Variant) -> Dictionary:
 		if not options.is_empty():
 			out[game_id] = options
 	return out
+
+
+## Per-game cheat profiles keyed by ROM id (SHA-256 hex). Each profile is
+## { "entries": [ {"name", "code", "enabled"} ] } stored only when non-empty.
+func get_cheats(game_key: String) -> Dictionary:
+	var raw: Variant = data.get("cheats", {})
+	if not raw is Dictionary:
+		return {}
+	var profile: Variant = (raw as Dictionary).get(game_key, {})
+	return CheatModel.sanitize_profile(profile)
+
+
+func get_cheat_entries(game_key: String) -> Array:
+	return CheatModel.entries_of(get_cheats(game_key))
+
+
+func set_cheats(game_key: String, profile: Variant) -> bool:
+	var key := game_key.strip_edges()
+	if key.is_empty():
+		return false
+	var raw: Variant = data.get("cheats", {})
+	var map: Dictionary = (raw as Dictionary).duplicate(true) if raw is Dictionary else {}
+	var clean := CheatModel.sanitize_profile(profile)
+	if clean.is_empty():
+		map.erase(key)
+	else:
+		map[key] = clean
+	return set_value("cheats", map)
+
+
+func clear_cheats(game_key: String) -> bool:
+	return set_cheats(game_key, {})
 
 
 static func _is_rom_id(text: String) -> bool:

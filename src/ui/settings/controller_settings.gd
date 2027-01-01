@@ -120,6 +120,7 @@ func _process(_delta: float) -> void:
 		return
 	if Time.get_ticks_msec() >= _capture_deadline_ms:
 		_cancel_capture("controls.capture_timeout", true)
+		Ui.request_redraw()
 
 
 func _input(event: InputEvent) -> void:

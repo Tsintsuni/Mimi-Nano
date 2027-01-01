@@ -306,6 +306,7 @@ func poll_timeline() -> void:
 	_sel = clampi(_sel, 0, maxi(0, frames.size() - 1))
 	if visible:
 		_refresh_all()
+	Ui.request_redraw()
 
 
 func _host_thumbnail_texture(frame: int) -> ImageTexture:

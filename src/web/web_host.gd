@@ -55,6 +55,7 @@ var _rewind_enabled: bool = true
 var _rewind_budget: int = 32 * 1024 * 1024
 var _rewind_interval: int = 30
 var _options: Dictionary = {} # user overrides set before/after start
+var _cheat_codes: PackedStringArray = PackedStringArray() # enabled codes, sent live
 
 
 # ---- session state ---------------------------------------------------------
@@ -261,6 +262,7 @@ func start_session(core_path: String, rom_path: String, content_key: String = ""
 		"romExt": ext,
 		"locale": _locale,
 		"options": _options.duplicate(true),
+		"cheats": Array(_cheat_codes),
 		"sramB64": sram_b64,
 		"rtcB64": rtc_b64,
 		"rewind": {
@@ -338,6 +340,7 @@ func stop_session() -> void:
 	_audio_pipeline_ms = 0
 	_audio_under_runs = 0
 	_rewind_held = false
+	_cheat_codes = PackedStringArray()
 	_pending_state_ops.clear()
 	_rewind_entries = []
 	_rewind_total_bytes = 0
@@ -434,7 +437,7 @@ func _capabilities_for_ui() -> Dictionary:
 	return {
 		"save_states": bool(_capabilities.get("saveStates", true)),
 		"rewind": bool(_capabilities.get("rewind", _rewind_enabled)) and _rewind_enabled,
-		"cheats": false,
+		"cheats": bool(_capabilities.get("cheats", false)) if _session_live else true,
 		"disk_control": false,
 		"fast_forward": true,
 	}
@@ -772,12 +775,25 @@ func reset_flash_metric() -> void:
 		_send_command({"type": "flash_reset"})
 
 
-func apply_cheats(_codes: PackedStringArray) -> void:
-	pass
+## Stores the enabled cheat codes and forwards them to the worker (reset +
+## set each code). Before the session is ready they are buffered and sent
+## with the start message instead (see start_session).
+func apply_cheats(codes: PackedStringArray) -> void:
+	var clean := PackedStringArray()
+	for raw: String in codes:
+		var code := raw.strip_edges()
+		if code.is_empty():
+			continue
+		clean.append(code)
+		if clean.size() >= 128:
+			break
+	_cheat_codes = clean
+	if _session_live and _running and _startup_state == 1:
+		_send_command({"type": "cheats_apply", "codes": Array(clean)})
 
 
 func supports_cheats() -> bool:
-	return false
+	return true
 
 
 func has_disk_control() -> bool:

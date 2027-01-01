@@ -13,6 +13,7 @@ const CONTROLLER_SCENE := preload("res://src/ui/settings/controller_settings.tsc
 const CORE_SETTINGS_SCENE := preload("res://src/ui/settings/core_settings.tscn")
 const PLAYER_SCENE := preload("res://src/ui/player/player.tscn")
 const ScreenWipe = preload("res://src/ui/components/screen_wipe.gd")
+const InputWatcher = preload("res://src/ui/components/ui_input_watcher.gd")
 const PixelBackdrop = preload("res://src/ui/components/pixel_backdrop.gd")
 const PlayerLayout = preload("res://src/ui/models/player_layout.gd")
 const GameKey = preload("res://src/ui/models/game_key.gd")
@@ -32,10 +33,12 @@ const METRICS_POLL_SEC := 0.25
 var _wipe: Control
 var _current_screen: Control
 var _ui_subviewport: SubViewport
-var _ui_update_mode := SubViewport.UPDATE_ALWAYS
-var _ui_continuous := true
+var _ui_update_mode := SubViewport.UPDATE_DISABLED
+var _ui_continuous := false
 var _ui_redraw_dirty := false
 var _ui_once_count := 0
+var _ui_redraw_requests := 0
+var _ui_continuous_frames := 0
 var _game_surface: TextureRect
 var _home_backdrop_holder: Control
 var _post_process: Node
@@ -121,6 +124,12 @@ func _ready() -> void:
 	_wipe.name = "ScreenWipe"
 	_ui_subviewport.add_child(_wipe)
 
+	Ui.redraw_sink = Callable(self, "request_ui_redraw")
+	_ui_subviewport.gui_focus_changed.connect(_on_ui_focus_changed)
+	var input_watcher: Node = InputWatcher.new()
+	input_watcher.name = "InputWatcher"
+	_ui_subviewport.add_child(input_watcher)
+
 	if JsEnv.is_web():
 		_debug_enabled = _bridge.get_query_flag("mimi_debug")
 		if _debug_enabled:
@@ -135,7 +144,9 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_on_window_resized)
 	Config.changed.connect(_on_config_changed)
 	Library.changed.connect(_refresh_debug_state)
+	Library.changed.connect(request_ui_redraw)
 	Locale.locale_changed.connect(_refresh_debug_state)
+	Locale.locale_changed.connect(request_ui_redraw)
 	_apply_audio_latency_mode()
 	_fit_viewport()
 	_show_home()
@@ -161,6 +172,7 @@ func _build_debug_label() -> void:
 
 func _on_pwa_update_available() -> void:
 	_update_available = true
+	request_ui_redraw()
 
 
 ## Test-only IDBFS probe (?mimi_test=1): counts page boots in user:// so the
@@ -195,13 +207,16 @@ func _apply_capture_window_size() -> void:
 		window.size = Vector2i(width, height)
 
 
+func _on_ui_focus_changed(_control: Control) -> void:
+	request_ui_redraw()
+
+
 func _on_config_changed(key: String) -> void:
 	if key == "display_mode" or key == "aspect_mode":
 		_fit_viewport()
-	elif key == "body_text_size":
-		request_ui_redraw()
 	elif key == "audio_latency_mode":
 		_apply_audio_latency_mode()
+	request_ui_redraw()
 
 
 ## Tells the JS bridge how much video delay to trade for A/V sync
@@ -214,10 +229,14 @@ func _apply_audio_latency_mode() -> void:
 
 func request_ui_redraw() -> void:
 	_ui_redraw_dirty = true
+	_ui_redraw_requests += 1
 
 
 func _input(event: InputEvent) -> void:
-	if _current_screen == null or not _current_screen.has_method("wants_ui_redraw_for_input"):
+	if _current_screen == null:
+		return
+	if not _current_screen.has_method("wants_ui_redraw_for_input"):
+		request_ui_redraw()
 		return
 	if bool(_current_screen.call("wants_ui_redraw_for_input", event)):
 		request_ui_redraw()
@@ -251,18 +270,20 @@ func _process(delta: float) -> void:
 	_process_ui_gating()
 
 
+## On-demand UI rendering: the UI SubViewport is only rendered when something
+## requested a repaint (UPDATE_ONCE) or while an animation/screen wipe is
+## active (UPDATE_ALWAYS). At rest it stays UPDATE_DISABLED so the browser
+## does not composite a fresh UI frame every vsync while nothing changes.
 func _process_ui_gating() -> void:
 	var continuous := _wipe != null and _wipe.visible
-	if not continuous:
-		if _current_screen == null or not _current_screen.has_method("needs_continuous_ui_redraw"):
-			continuous = true
-		else:
-			continuous = bool(_current_screen.call("needs_continuous_ui_redraw"))
+	if not continuous and _current_screen != null and _current_screen.has_method("needs_continuous_ui_redraw"):
+		continuous = bool(_current_screen.call("needs_continuous_ui_redraw"))
 	if continuous:
 		if _ui_update_mode != SubViewport.UPDATE_ALWAYS:
 			_ui_update_mode = SubViewport.UPDATE_ALWAYS
 			_ui_subviewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 		_ui_continuous = true
+		_ui_continuous_frames += 1
 		_ui_redraw_dirty = false
 		return
 	if _ui_continuous:
@@ -569,6 +590,9 @@ func _poll_web_services() -> void:
 			_current_screen.call("on_app_hidden")
 		_update_wake_lock(true)
 	if _bridge.take_back_request():
+		# Browser/Android back is handled in _process (outside the input
+		# pipeline), so request a repaint explicitly for whatever it closes.
+		request_ui_redraw()
 		_handle_back_request()
 
 
@@ -769,6 +793,11 @@ func _refresh_debug_state() -> void:
 		"ui_orientation": Ui.orientation_name(),
 		"ui_density": Ui.density,
 		"ui_root_scale": _ui_scale_to_root,
+		"ui_update_mode": _ui_update_mode,
+		"ui_continuous": _ui_continuous,
+		"ui_continuous_frames": _ui_continuous_frames,
+		"ui_once_count": _ui_once_count,
+		"ui_redraw_requests": _ui_redraw_requests,
 		"video_rect": _debug_video_rect(),
 		"flash_guard_exposure": float(post_state.get("exposure", 1.0)),
 		"flash_guard_bypass": bool(post_state.get("guard_bypass", true)),
@@ -811,6 +840,7 @@ func _player_panel_name(ps: Dictionary) -> String:
 		["rewind_panel", "rewind"],
 		["core_options_panel", "core_options"],
 		["shader_panel", "shaders"],
+		["cheats_panel", "cheats"],
 	]:
 		var node: Variant = ps.get(entry[0], null)
 		if node != null and node is CanvasItem and (node as CanvasItem).visible:
@@ -928,6 +958,8 @@ func get_ui_state() -> Dictionary:
 		"ui_continuous": _ui_continuous,
 		"ui_redraw_dirty": _ui_redraw_dirty,
 		"ui_once_count": _ui_once_count,
+		"ui_redraw_requests": _ui_redraw_requests,
+		"ui_continuous_frames": _ui_continuous_frames,
 		"game_source_texture": _game_source_texture,
 		"game_geometry": _game_geometry,
 		"effects_profile": _effects_profile,

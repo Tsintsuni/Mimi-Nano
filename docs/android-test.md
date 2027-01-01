@@ -804,3 +804,57 @@ smoke 4/4 (Gambatte, mGBA, Nestopia, Snes9x); `pwa_smoke` 32/32;
   UPDATE_ALWAYS) is the remaining battery optimisation left for a future
   follow-up; it was not changed here because the overlay widgets rely on
   continuous repaint for focus/scroll feedback.
+
+## Follow-up 39 - on-demand UI redraws and cheats on the moto g34 (2026-12-31)
+
+Build: final Follow-up 39 export (`build/web`, cores rebuilt with the
+`mimi_core_cheat_*` exports, emsdk 3.1.46). Commands: `adb reverse tcp:8060
+tcp:8060`, `adb forward tcp:9222 localabstract:chrome_devtools_remote`,
+`node tests/e2e/phone_battery.mjs`, `node tests/e2e/phone_cheats.mjs`
+(817x327 CSS landscape browser, DPR 1.75; suites call `ensureLandscape()`).
+
+- **On-demand UI redraw (`phone_battery.mjs` 19/19):**
+  - Home idle (2.2 s): `ui_once_count` delta **0**, `ui_continuous=false`,
+    `ui_continuous_frames` delta 0; Chrome CPU (CDP attached) ~118%.
+  - Playing (3 s, Gambatte synthetic GB): 468 worker ticks / 239 frames,
+    9 log polls, **0 UI redraws** (`ui_once=0`, `ui_continuous=false`,
+    `ui_update_mode=0`); Chrome CPU ~139%.
+  - Playing idle after the 360-frame onboarding hint (2.5 s): `ui_once=0`,
+    `ui_update_mode=0` (SubViewport `UPDATE_DISABLED`); Chrome CPU ~144%
+    (two-sample `top -d 1`: sandboxed renderer ~95%, privileged/GPU ~35%,
+    browser ~14%).
+  - Paused via Android back (3 s): **0 worker ticks, 0 log polls, 0 frames,
+    0 UI redraws, 0 continuous frames**, `ui_update_mode=0`; Chrome CPU
+    ~140% (renderer ~88%, privileged ~38%, browser ~14%), battery 86%.
+  - **Measurement honesty:** the UI SubViewport stops rendering completely
+    (Home/playing/paused `ui_once=0`), but Chrome's total CPU% did not drop
+    measurably on this device: Godot's root WebGL canvas loop and the
+    browser compositor still run every rAF while paused (same overhead noted
+    in Follow-up 38). The UI layer saving is real (no UI render target pass),
+    but a visible CPU drop would require pausing the root render loop too,
+    which was out of scope and risky with WebGL buffer preservation.
+- **Cheats on device (`phone_cheats.mjs` 18/18):**
+  - Pause menu has the 9th `cheats` action ("Trucos") as a 354x53 touch
+    target in 817x327 landscape; the panel shows es_MX copy (title "Trucos",
+    buttons "Importar .cht" / "Añadir truco" / "Cerrar", rows like
+    "Vidas: Sí"/"Vidas: No", actions >= 44 px and inside the window).
+  - Android back layers: back #1 cancels the on-screen keyboard while the add
+    dialog stays open; back #2 closes the dialog and keeps the Trucos panel;
+    back #3 closes the panel to the pause menu; back #4 resumes.
+  - Added a cheat via the on-screen keyboard (`Vidas`, `00A-001-0FF`) with
+    CDP key events, saved, and the worker applied it live (`cheats_applied`
+    0 -> 1 -> 0 -> 1 across row toggles; `cheats_supported=true`).
+  - Real DocumentsUI import from `/sdcard/Download/MimiNano/phone_cheat.cht`
+    pushed over USB and indexed by MediaStore: the cheats Import button opens
+    the Android picker (switched to portrait while picking because
+    DocumentsUI's landscape list hides rows from uiautomator), the search box
+    finds `phone_cheat.cht`, selecting it adds 3 entries total (enabled +
+    disabled from the file, one duplicate skipped), the worker reports 2
+    enabled codes, and touch Remove drops an entry.
+  - Exit to Home (quick-resume snapshot), relaunch, Continue: the saved
+    profile persists and the worker re-applies 2 enabled codes after the
+    relaunch; reopening Trucos shows the persisted entries.
+  - Screenshot: `build/screenshots/phone_cheats.png` (gitignored).
+- **Note:** `phone_cheats.mjs` leaves no files on the device except the
+  pushed `.cht` in `/sdcard/Download/MimiNano/` and restores auto-rotation at
+  the end.

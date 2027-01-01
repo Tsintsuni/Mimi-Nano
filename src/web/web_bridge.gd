@@ -380,6 +380,31 @@ func backup_import_discard() -> void:
 		_j.backupImportDiscard()
 
 
+# ---- cheat file picker (.cht) ---------------------------------------------
+
+func pick_cheat_file() -> String:
+	if _j == null:
+		return "{\"ok\":false,\"error\":\"web_bridge_unavailable\"}"
+	return str(_j.pickCheatFile())
+
+
+func cheat_import_status_json() -> String:
+	if _j == null:
+		return "{\"busy\":false,\"ready\":false,\"ok\":false,\"error\":\"web_bridge_unavailable\"}"
+	return str(_j.cheatImportStatus())
+
+
+func take_cheat_text() -> String:
+	if _j == null:
+		return ""
+	return str(_j.takeCheatText())
+
+
+func cheat_import_discard() -> void:
+	if _j != null:
+		_j.cheatImportDiscard()
+
+
 # ---- library export / import ----------------------------------------------
 
 func library_export_finish(filename: String) -> String:

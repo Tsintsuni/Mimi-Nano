@@ -10,6 +10,7 @@ signal gallery_requested
 signal rewind_requested
 signal shaders_requested
 signal core_settings_requested
+signal cheats_requested
 signal fast_forward_toggled(enabled: bool)
 signal reset_requested
 signal exit_requested
@@ -23,6 +24,7 @@ const BUTTON_ACTIONS := [
 	{ "key": "player.rewind", "id": "rewind" },
 	{ "key": "player.shaders", "id": "shaders" },
 	{ "key": "player.core_settings", "id": "core_settings" },
+	{ "key": "player.cheats", "id": "cheats" },
 	{ "key": "player.fast_forward", "id": "fast_forward" },
 	{ "key": "player.reset", "id": "reset" },
 	{ "key": "player.exit", "id": "exit" },
@@ -123,6 +125,8 @@ func set_capabilities(capabilities: Dictionary, core_path: String = "") -> void:
 	var save_states := bool(_live_capabilities.get("save_states", true)) if not _live_capabilities.is_empty() else CoreCatalog.supports_save_states(_core_path)
 	_set_action_disabled("gallery", not save_states)
 	_set_action_disabled("rewind", not save_states)
+	var cheats_ok := bool(_live_capabilities.get("cheats", CoreCatalog.supports_cheats(_core_path))) if not _live_capabilities.is_empty() else CoreCatalog.supports_cheats(_core_path)
+	_set_action_disabled("cheats", not cheats_ok)
 
 
 func set_fast_forward(enabled: bool) -> void:
@@ -277,6 +281,9 @@ func _on_item_pressed(id: String) -> void:
 			shaders_requested.emit()
 		"core_settings":
 			core_settings_requested.emit()
+		"cheats":
+			if bool(_live_capabilities.get("cheats", CoreCatalog.supports_cheats(_core_path))):
+				cheats_requested.emit()
 		"fast_forward":
 			_fast_forward = not _fast_forward
 			_refresh_button_texts()

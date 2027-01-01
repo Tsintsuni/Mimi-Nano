@@ -322,3 +322,28 @@ home.resume_new,Start fresh,Empezar de nuevo
 core_options.scope,Scope,Alcance
 core_options.scope_global,All games (core),Todos los juegos (núcleo)
 core_options.scope_game,This game,Este juego
+player.cheats,Cheats,Trucos
+cheat.title,Cheats,Trucos
+cheat.import,Import .cht,Importar .cht
+cheat.add,Add cheat,Añadir truco
+cheat.empty,No cheats for this game,No hay trucos para este juego
+cheat.on,On,Sí
+cheat.off,Off,No
+cheat.unnamed,Cheat %d,Truco %d
+cheat.remove,Remove,Quitar
+cheat.field_name,Name (optional),Nombre (opcional)
+cheat.field_code,Code,Código
+cheat.not_set,Not set,Sin definir
+cheat.save,Save,Guardar
+cheat.invalid_code,Code cannot be empty,El código no puede estar vacío
+cheat.duplicate,That cheat already exists,Ese truco ya existe
+cheat.full,Cheat limit reached,Límite de trucos alcanzado
+cheat.added,Cheat added,Truco añadido
+cheat.removed,Cheat removed,Truco eliminado
+cheat.import_choose,Pick a .cht file,Elige un archivo .cht
+cheat.import_failed,Could not read the cheat file,No se pudo leer el archivo de trucos
+cheat.import_cancelled,Import cancelled,Importación cancelada
+cheat.import_too_large,Cheat file is too large,El archivo de trucos es demasiado grande
+cheat.no_codes,No codes found in this file,No se encontraron códigos en este archivo
+cheat.imported,Imported %d cheats,Se importaron %d trucos
+cheat.import_duplicates,Those cheats are already added,Esos trucos ya están añadidos

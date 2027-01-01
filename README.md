@@ -101,6 +101,17 @@ ningún servidor.
   temporizadores de fotogramas ni sondeo de registros) y despierta solo con
   el siguiente plazo de fotograma o al llegar un mensaje, para reducir el
   consumo de batería en el teléfono.
+- Interfaz dibujada bajo demanda: el SubViewport de la UI solo se repinta
+  cuando hay entrada, foco, un diálogo o un cambio de estado; en reposo
+  (Inicio, Ajustes, juego en marcha o en pausa) queda desactivado y no se
+  redibuja cada fotograma. El borde arcoíris de la tarjeta seleccionada hace
+  un barrido breve (0.8 s) y luego queda en color acento estático.
+- **Trucos por juego** desde el menú de pausa (**Trucos**): activa o desactiva
+  trucos, elimínalos, añádelos con el teclado en pantalla (nombre opcional +
+  código) o importa archivos `.cht` de RetroArch desde el selector de Android.
+  Los trucos se guardan por juego y se aplican en vivo al núcleo; funcionan
+  con los cuatro núcleos (Game Genie / GameShark / Pro Action Replay según el
+  núcleo).
 - Copias de seguridad de partidas en Ajustes: **Exportar partidas** descarga un
   ZIP `MimiNano-Saves-AAAAMMDD-HHMM.zip` con las baterías `.srm` y las 4
   ranuras de estados (metadatos y miniaturas) de todos los juegos con datos;
@@ -197,7 +208,9 @@ powershell -ExecutionPolicy Bypass -File scripts\test_all.ps1 -Phone   # requier
 #   phone_matrix.mjs (fixtures, rendimiento 30 s), phone_responsive.mjs (vertical/
 #   horizontal/rotación), phone_shader.mjs (horizontal o MIMI_PHONE_ORIENTATION),
 #   phone_controls.mjs (gestos de Inicio Android, métricas de sincronía de audio,
-#   mantener para rebobinar/avance rápido con toque real), phone_import_roms.mjs
+#   mantener para rebobinar/avance rápido con toque real), phone_battery.mjs
+#   (worker + redibujado bajo demanda y CPU), phone_cheats.mjs (Trucos táctiles,
+#   importación .cht con DocumentsUI y persistencia), phone_import_roms.mjs
 #   (biblioteca de D:\ROM mediante el selector), phone_roms.mjs (iniciar cada
 #   título importado), phone_installed.mjs (WebAPK desde el icono + sin conexión)
 ```
@@ -225,8 +238,7 @@ rendimiento están en `docs/android-test.md`.
 
 - WebAssembly de un solo hilo; no se necesita SharedArrayBuffer ni COOP/COEP.
 - Solo video por software y solo cuatro núcleos (sin N64/PS1/PSP/DS/etc.); sin
-  carátulas, trucos, firmware, descargas de núcleos, carpetas ni servicios en
-  línea.
+  carátulas, firmware, descargas de núcleos, carpetas ni servicios en línea.
 - Las etiquetas y descripciones de las opciones de los núcleos provienen de los
   propios núcleos; la interfaz las traduce al español de México con una tabla
   incluida para los cuatro núcleos fijados (si un núcleo añade una opción nueva,

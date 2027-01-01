@@ -655,3 +655,99 @@ hex), name, title, ext, system, size, addedAt, data: ArrayBuffer}`) and `meta`
 - **Back guard:** deferred `history.back()` (30 ms) when disabling, cancelled if re-enabled, own popstate counted via `pendingSilentBacks`.
 - **Worker sleep / battery:** one timer per next frame deadline (`scheduleTick(delayMs)`, `nextTickDelay`), no timer/log interval while paused; `stats {ticks, logPolls}` posted once per second while awake -> snapshot `worker_tick_count`, `worker_log_poll_count`.
 - **Tests:** `tests/web/node/rtc_test.mjs`, `tests/e2e/features_flow.mjs` (RTC, quick resume, rewind settings, latency modes, per-game options, es_MX options, RTC backup, battery counters), `tests/e2e/library_portability.mjs`; lib helper `acceptQuickResumeIfShown`.
+
+## Follow-up 39 - on-demand UI redraw and cheats
+
+### On-demand UI SubViewport redraw
+
+- Contract: the UI SubViewport renders on demand. `App` renders `UPDATE_ONCE`
+  when `request_ui_redraw()` marked the UI dirty, `UPDATE_ALWAYS` only while
+  `ScreenWipe` is visible (or a screen returns true from
+  `needs_continuous_ui_redraw()`, which none currently do), and
+  `UPDATE_DISABLED` at rest. `App.request_ui_redraw()` increments
+  `_ui_redraw_requests`; `_ui_once_count` counts rendered request frames,
+  `_ui_continuous_frames` counts continuous frames. Game video stays on App's
+  window-resolution GameSurface and is unaffected.
+- Plumbing: `Ui.redraw_sink` (set by App in `_ready`) -> `Ui.request_redraw()`
+  for any node. `ui_input_watcher.gd` (last child of the UI SubViewport)
+  calls `Ui.request_redraw()` for every input event without consuming it.
+  App also requests on `Config.changed`, `Locale.locale_changed`,
+  `Library.changed`, SubViewport `gui_focus_changed`, window metrics flips,
+  `_set_screen`, and bridge back requests handled in `_process`. Custom
+  drawn controls (`TouchScroll`, `TouchGamepad`, `Home`) call
+  `queue_redraw()` plus `Ui.request_redraw()`.
+- Timed/animated paths request explicitly: `TouchScroll` wakes per gesture
+  and runs `_process` only while dragging, flinging or fading the 1 s scroll
+  cue (then one inactive-cue repaint and `set_process(false)`); `CardButton`
+  runs a 0.8 s rainbow sweep when selected becomes true, then settles on
+  `MimiPalette.ACCENT` and stops processing; Home ticks the clock only on a
+  minute change and repaints on inertia/install-CTA changes; Settings'
+  `request_ui_redraw()` forwards to `Ui.request_redraw()` and `_refresh_help`
+  / status expiry / backup+library poll completions request; ControllerSettings
+  capture timeout, SaveGallery pending-save completion and RewindCarousel
+  timeline changes request; Player launch/onboarding/core-message changes
+  request.
+- Debug keys (top level): `ui_update_mode` (SubViewport enum: 0 disabled, 1
+  once, 4 always), `ui_continuous`, `ui_continuous_frames`, `ui_once_count`,
+  `ui_redraw_requests`.
+- Test: `tests/e2e/ui_redraw.mjs` (desktop + touch: idle on Home, Settings,
+  gameplay, pause menu and gallery produces 0 redraws; input/focus/slot
+  changes redraw; touch drag/fling/settle works without continuous mode).
+  Phone: `phone_battery.mjs` samples `ui_once_count` and `chromeCpu%` on
+  Home, playing (after onboarding), and paused.
+
+### Per-game cheats
+
+- Shim (`native/web/web_host.cpp` / `.h`): exports `mimi_core_cheat_reset()`
+  and `mimi_core_cheat_set(index, enabled, code)` wrapping libretro
+  `retro_cheat_reset` / `retro_cheat_set`. Both are in the
+  `EXPORTED_FUNCTIONS` list in `scripts/build_cores.sh`; all four modules
+  (`build/cores/<id>.js|wasm`, gitignored) were rebuilt.
+- Worker (`web/mimi_worker.js`): `start.cheats` is an array of enabled code
+  strings (cap 128) applied after ROM load; `cheats_apply {codes}` resets and
+  sets each non-empty code in order while running/paused (works for cores
+  that ignore the per-index flag, e.g. mGBA); re-applied after `reset` and
+  after successful `unserialize` / `rewind_load`. Posts
+  `cheats_applied {count, supported}`; `started.capabilities.cheats` is
+  `typeof M._mimi_core_cheat_set === "function" && typeof
+  M._mimi_core_cheat_reset === "function"` (true for all four cores).
+- Bridge (`web/mimi_bridge.js`): `startSession` forwards `args.cheats`;
+  session state/snapshot expose `cheats_applied` / `cheats_supported` (and
+  `cheatsApplied` / `cheatsSupported` in `getSessionState`). `.cht` file
+  picker: hidden `input type=file` (`data-mimi-cheat-input`, `accept="*/*"`,
+  max 256 KiB) with `pickCheatFile()`, `cheatImportStatus()`,
+  `takeCheatText()`, `cheatImportDiscard()`; errors `cancelled`, `too_large`,
+  `empty`, `read_failed`. Text parsing stays in GDScript.
+- GDScript: `src/ui/models/cheat_model.gd` (pure): profile shape
+  `{ "entries": [ { "name", "code", "enabled" } ] }`, `MAX_ENTRIES=128`,
+  `MAX_CODE_LENGTH=8192`, RetroArch `.cht` parsing (`cheats=N`,
+  `cheatN_desc/code/enable`, quotes, `\n`), add/toggle/remove/merge helpers,
+  `enabled_codes`, `game_key_for_path` (ROM SHA-256 id after `rom://`).
+  `Config.cheats` maps ROM id -> profile (`get_cheats`,
+  `get_cheat_entries`, `set_cheats`, `clear_cheats`); `Library.delete_game`
+  calls `Config.clear_cheats(id)`.
+- WebHost: `apply_cheats(codes: PackedStringArray)` sanitizes (non-empty,
+  cap 128), stores the list, sends it with `start` before the session is
+  ready (`SessionBridge.start_session(..., cheat_codes)`), and posts
+  `cheats_apply` via `_send_command` once running. `supports_cheats()` is
+  true; `_capabilities_for_ui()` reports `cheats` true before a session and
+  mirrors the worker capability afterwards. CoreCatalog marks all four cores
+  `cheats: true` and `CoreCatalog.supports_cheats` reads it.
+- UI: `src/ui/components/cheats_panel.gd` added to Player. Pause menu has a
+  9th row `cheats` ("Trucos"), after `core_settings`, disabled by capability
+  gating like gallery/rewind. Panel features: toggle rows (`Name: On/Off`),
+  Remove per row, Import `.cht` (hidden bridge picker, polls status in
+  `_process` only while pending), Add dialog (Name optional, Code required,
+  VirtualKeyboard, duplicate/full/empty validation), Close; empty hint;
+  localized status line; touch `TouchScroll` blocked while dialog/keyboard
+  are open; left-edge/Android back layered (`keyboard -> dialog -> panel`);
+  gamepad/keyboard focus. Changes persist immediately to `Config.cheats` and
+  emit `profile_changed(entries)`; Player calls
+  `host.apply_cheats(CheatModel.enabled_codes(entries))`. Player debug
+  exposes `ui.cheat_entries`, `cheats_panel_open`, `cheat_toggle_buttons`,
+  `cheat_remove_buttons`, `cheat_action_buttons`, `cheat_add_open`,
+  `cheat_add_buttons`, `cheat_keyboard_open`, `cheat_status`,
+  `cheat_dialog_status`, `cheat_name`, `cheat_code`, `cheat_title_text`,
+  `cheat_toggle_labels`, `cheat_import_text`, `cheat_add_text`,
+  `cheat_name_text`, `cheat_code_text`; App `panel` reports `cheats`.
+  Strings: `player.cheats` + 24 `cheat.*` keys in en/es_MX.

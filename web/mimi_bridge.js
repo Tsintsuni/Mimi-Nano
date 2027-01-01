@@ -1028,6 +1028,112 @@
 		return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 	}
 
+	// ---- cheat file picker (.cht) ------------------------------------------
+	// Picks one RetroArch .cht text file (plain UTF-8) and holds its text until
+	// GDScript takes it; parsing/validation lives in CheatModel.parse_cht.
+	// accept="*/*" because Android DocumentsUI hides unknown extensions when
+	// a MIME accept list is present (same reason as the ROM picker).
+	var MAX_CHEAT_FILE_BYTES = 256 * 1024;
+	var cheatFileInput = null;
+	var cheatImport = { token: 0, busy: false, ready: true, ok: false, error: "", name: "", text: "" };
+
+	function cheatImportFail(token, code) {
+		if (cheatImport.token !== token) return;
+		cheatImport.busy = false;
+		cheatImport.ready = true;
+		cheatImport.ok = false;
+		cheatImport.error = String(code || "read_failed");
+		cheatImport.text = "";
+	}
+
+	function ensureCheatFileInput() {
+		if (cheatFileInput) return cheatFileInput;
+		cheatFileInput = document.createElement("input");
+		cheatFileInput.type = "file";
+		cheatFileInput.multiple = false;
+		cheatFileInput.accept = "*/*";
+		cheatFileInput.setAttribute("data-mimi-cheat-input", "1");
+		cheatFileInput.style.display = "none";
+		cheatFileInput.setAttribute("aria-hidden", "true");
+		document.body.appendChild(cheatFileInput);
+		cheatFileInput.addEventListener("cancel", function () {
+			if (cheatImport.busy && !cheatImport.ready) cheatImportFail(cheatImport.token, "cancelled");
+		});
+		cheatFileInput.addEventListener("change", function () {
+			var file = cheatFileInput.files && cheatFileInput.files.length > 0 ? cheatFileInput.files[0] : null;
+			cheatFileInput.value = "";
+			if (!file) {
+				cheatImportFail(cheatImport.token, "cancelled");
+				return;
+			}
+			var token = cheatImport.token;
+			if (Number(file.size) > MAX_CHEAT_FILE_BYTES) {
+				cheatImportFail(token, "too_large");
+				return;
+			}
+			cheatImport.name = String(file.name || "");
+			file.arrayBuffer().then(function (buffer) {
+				if (cheatImport.token !== token) return;
+				var bytes = new Uint8Array(buffer);
+				if (bytes.length > MAX_CHEAT_FILE_BYTES) {
+					cheatImportFail(token, "too_large");
+					return;
+				}
+				var text = "";
+				try {
+					text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+				} catch (err) {
+					cheatImportFail(token, "read_failed");
+					return;
+				}
+				if (!text || !text.trim()) {
+					cheatImportFail(token, "empty");
+					return;
+				}
+				cheatImport.text = text;
+				cheatImport.busy = false;
+				cheatImport.ready = true;
+				cheatImport.ok = true;
+				cheatImport.error = "";
+			}).catch(function () {
+				cheatImportFail(token, "read_failed");
+			});
+		});
+		return cheatFileInput;
+	}
+
+	function pickCheatFile() {
+		try {
+			var oldToken = cheatImport.token;
+			cheatImport = { token: oldToken + 1, busy: true, ready: false, ok: false, error: "", name: "", text: "" };
+			var input = ensureCheatFileInput();
+			input.click();
+			return JSON.stringify({ ok: true });
+		} catch (err) {
+			return JSON.stringify({ ok: false, error: String(err) });
+		}
+	}
+
+	function cheatImportStatus() {
+		return JSON.stringify({
+			busy: !!cheatImport.busy,
+			ready: !!cheatImport.ready,
+			ok: !!cheatImport.ok,
+			error: String(cheatImport.error || ""),
+			name: String(cheatImport.name || "")
+		});
+	}
+
+	function takeCheatText() {
+		return String(cheatImport.text || "");
+	}
+
+	function cheatImportDiscard() {
+		var token = cheatImport.token + 1;
+		cheatImport = { token: token, busy: false, ready: true, ok: false, error: "", name: "", text: "" };
+		return 1;
+	}
+
 	// ---- library export / import (ROMs + manifest as a ZIP) ----------------
 	// ROM bytes never cross into GDScript: the bridge reads IndexedDB, builds
 	// the ZIP and downloads it; import parses and SHA-256-verifies every ROM
@@ -2132,6 +2238,8 @@
 			rewindIntervalFrames: 0,
 			optionDefinitions: [],
 			optionsChangedCount: 0,
+			cheatsApplied: 0,
+			cheatsSupported: false,
 			frameSlot: null,
 			lastFlashMetric: { frame: -1, mean_luma: 0, bright_area: 0, red_area: 0 },
 			stateResults: new Map(),
@@ -2234,6 +2342,7 @@
 				options: args.options || {},
 				sramData: sramBuffer,
 				rtcData: rtcBuffer,
+				cheats: Array.isArray(args.cheats) ? args.cheats.slice(0, 128).map(function (c) { return String(c); }) : [],
 				rewind: args.rewind || { enabled: true, budgetBytes: 32 * 1024 * 1024, intervalFrames: 30 }
 			};
 			var transfer = [romBuffer];
@@ -2444,6 +2553,10 @@
 				s.workerTickCount += Number(msg.ticks) || 0;
 				s.workerLogPollCount += Number(msg.logPolls) || 0;
 				break;
+			case "cheats_applied":
+				s.cheatsApplied = Number(msg.count) || 0;
+				s.cheatsSupported = !!msg.supported;
+				break;
 			case "sram_value":
 				s.sramReadResults.set(Number(msg.id) | 0, String(msg.dataB64 || ""));
 				break;
@@ -2560,6 +2673,7 @@
 				capabilities: { saveStates: false, rewind: false, cheats: false, diskControl: false },
 				coreInfo: { name: "", version: "" }, pendingOps: 0, lastError: "",
 				rewindEntries: [], rewindTotalBytes: 0, optionDefinitions: [], optionsChangedCount: 0,
+				cheatsApplied: 0, cheatsSupported: false,
 				frameAvailable: false, sramPending: 0
 			});
 		}
@@ -2599,6 +2713,8 @@
 			rewindIntervalFrames: s.rewindIntervalFrames || 0,
 			optionDefinitions: s.optionDefinitions,
 			optionsChangedCount: s.optionsChangedCount,
+			cheatsApplied: s.cheatsApplied || 0,
+			cheatsSupported: !!s.cheatsSupported,
 			frameAvailable: !!s.frameSlot,
 			sramPending: s.sramPending ? s.sramPending.bytes : 0
 		});
@@ -2809,6 +2925,8 @@
 			rewind_interval_frames: s ? (s.rewindIntervalFrames || 0) : 0,
 			options_changed: s ? s.optionsChangedCount : 0,
 			option_definitions: s ? s.optionDefinitions.length : 0,
+			cheats_applied: s ? (s.cheatsApplied || 0) : 0,
+			cheats_supported: !!(s && s.cheatsSupported),
 			worker_errors: s ? s.errors.length : 0,
 			input_mask: s ? (s.inputMask || 0) : 0,
 			input_events: s ? (s.inputEvents || 0) : 0,
@@ -2990,6 +3108,12 @@
 		backupImportStatus: backupImportStatus,
 		backupImportTakeFile: backupImportTakeFile,
 		backupImportDiscard: backupImportDiscard,
+
+		// cheat file picker (.cht)
+		pickCheatFile: pickCheatFile,
+		cheatImportStatus: cheatImportStatus,
+		takeCheatText: takeCheatText,
+		cheatImportDiscard: cheatImportDiscard,
 
 		// library export / import
 		libraryExportFinish: libraryExportFinish,

@@ -224,7 +224,7 @@ async function pauseByTouch(page, cdp) {
 	const btn = findButton(snap, "pause");
 	if (!btn) throw new Error("no touch pause button");
 	await tapRect(page, cdp, btn, 70);
-	const paused = await waitPhone(page, (s) => s.panel === "pause" && s.paused === true && s.ui && s.ui.pause_buttons && s.ui.pause_buttons.length === 8, 6000, "pause overlay via touch MENU");
+	const paused = await waitPhone(page, (s) => s.panel === "pause" && s.paused === true && s.ui && s.ui.pause_buttons && s.ui.pause_buttons.length === 9, 6000, "pause overlay via touch MENU");
 	await sleep(320); // pause open guard
 	return paused;
 }

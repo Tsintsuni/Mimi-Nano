@@ -50,7 +50,7 @@ async function pauseByTouch(page, cdp) {
 	const s = await evalSnap(page);
 	const btn = findRect(s.ui.touchpad_buttons, (b) => b.id === "pause");
 	await tapRect(page, cdp, btn, 70);
-	const p = await waitPhone(page, (x) => x.panel === "pause" && x.paused === true && x.ui && x.ui.pause_buttons && x.ui.pause_buttons.length === 8, 6000, "pause menu");
+	const p = await waitPhone(page, (x) => x.panel === "pause" && x.paused === true && x.ui && x.ui.pause_buttons && x.ui.pause_buttons.length === 9, 6000, "pause menu");
 	await sleep(340);
 	return p;
 }
